@@ -1,0 +1,29 @@
+# File: .github/workflows/inkora-sync.yml
+# Every 2 hours: asks the Inkorareceptionist app to send due outreach emails, read replies and send client alerts.
+# Repository secrets needed:  VERCEL_APP_URL  and  WEBHOOK_SECRET
+name: Inkora sync
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "7 */2 * * *"
+concurrency:
+  group: inkora-sync
+  cancel-in-progress: true
+permissions: {}
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Run outreach, inbox and alerts
+        env:
+          VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
+          WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+        run: |
+          if [ -z "$VERCEL_APP_URL" ] || [ -z "$WEBHOOK_SECRET" ]; then
+            echo "::error::Add the repository secrets VERCEL_APP_URL and WEBHOOK_SECRET."
+            exit 1
+          fi
+          code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=outreach,inbox,alerts")
+          echo "HTTP $code"; head -c 800 answer.json; echo
+          test "$code" = "200"
