@@ -1,6 +1,7 @@
 # File: .github/workflows/lead-crawler.yml
 # Runs the lead crawler in GitHub's cloud (no laptop) and sends what it finds to the Inkorareceptionist app.
 # Repository secrets needed:  VERCEL_APP_URL  and  WEBHOOK_SECRET
+# Private repository budget: 4 runs a day, each stopped after 16 minutes (about 1,700 of the 2,000 free minutes a month).
 name: Lead crawler
 on:
   workflow_dispatch:
@@ -12,13 +13,13 @@ on:
       cities:
         description: Cities per country in this run
         required: false
-        default: "2"
+        default: "1"
       limit:
         description: Businesses per city
         required: false
-        default: "25"
+        default: "60"
   schedule:
-    - cron: "17 3,15 * * *"
+    - cron: "17 */6 * * *"
 concurrency:
   group: lead-crawler
   cancel-in-progress: false
@@ -27,18 +28,13 @@ permissions:
 jobs:
   crawl:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
-    strategy:
-      fail-fast: false
-      matrix:
-        country: [US, GB, AU, CA, AE]
+    timeout-minutes: 16
     env:
       VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
       WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
-      COUNTRY: ${{ matrix.country }}
       INDUSTRY: ${{ github.event.inputs.industry || '' }}
-      LIMIT: ${{ github.event.inputs.limit || '25' }}
-      CITIES: ${{ github.event.inputs.cities || '2' }}
+      LIMIT: ${{ github.event.inputs.limit || '60' }}
+      CITIES: ${{ github.event.inputs.cities || '1' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -55,16 +51,17 @@ jobs:
             exit 1
           fi
       - name: Find leads (the crawler sends them to the app itself)
-        run: python -u oss_crawler.py --country "$COUNTRY" --industry "${INDUSTRY:-auto}" --cities "$CITIES" --limit "$LIMIT" --delay 1 --csv leads.csv
+        run: python -u oss_crawler.py --country ALL --industry "${INDUSTRY:-auto}" --cities "$CITIES" --limit "$LIMIT" --delay 1 --csv leads.csv
       - name: Keep the lead list as a file that opens in Excel
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: leads-${{ matrix.country }}-${{ github.run_number }}
+          name: leads-${{ github.run_number }}
           path: leads.csv
           if-no-files-found: ignore
           retention-days: 30
       - name: Ask the app to process the new leads
+        if: always()
         run: |
           code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=outreach")
           echo "HTTP $code"; head -c 600 answer.json; echo
