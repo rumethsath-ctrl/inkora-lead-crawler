@@ -1,11 +1,11 @@
 # File: .github/workflows/inkora-sync.yml
-# Every 2 hours: asks the Inkorareceptionist app to send due outreach emails, read replies and send client alerts.
+# Every 3 hours: asks the Inkorareceptionist app to send due outreach emails, read replies and send client alerts.
 # Repository secrets needed:  VERCEL_APP_URL  and  WEBHOOK_SECRET
 name: Inkora sync
 on:
   workflow_dispatch:
   schedule:
-    - cron: "7 */2 * * *"
+    - cron: "37 */3 * * *"
 concurrency:
   group: inkora-sync
   cancel-in-progress: true
