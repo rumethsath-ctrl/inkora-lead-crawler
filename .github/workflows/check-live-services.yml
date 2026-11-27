@@ -1,0 +1,42 @@
+name: Check INKORA live services
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/check-live-services.yml']
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test service access without making a charge
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          POLAR_ACCESS_TOKEN: ${{ secrets.POLAR_ACCESS_TOKEN }}
+          POLAR_WEBHOOK_SECRET: ${{ secrets.POLAR_WEBHOOK_SECRET }}
+        run: |
+          python - <<'PY'
+          import os,json,urllib.request as u,urllib.error
+          def call(url,payload=None,token=None):
+              headers={"Content-Type":"application/json"}
+              if token: headers["Authorization"]="Bearer "+token
+              req=u.Request(url,json.dumps(payload).encode() if payload is not None else None,headers)
+              try:
+                  with u.urlopen(req,timeout=20) as res: return res.status
+              except urllib.error.HTTPError as e: return e.code
+              except OSError: return "connection failed"
+          base="https://inkora-receptionist.vercel.app"
+          results={"homepage":call(base),"support endpoint":call(base+"/api/support/ask",{"question":"How can I book an appointment?"}),"checkout endpoint":call(base+"/api/billing/checkout",{})}
+          k=os.getenv("LLM_API_KEY")
+          results["Groq reply"]=call("https://api.groq.com/openai/v1/chat/completions",{"model":"llama-3.1-8b-instant","messages":[{"role":"user","content":"Reply OK"}],"max_tokens":6},k) if k else "key unavailable to GitHub"
+          k=os.getenv("POLAR_ACCESS_TOKEN")
+          results["Polar products"]=call("https://api.polar.sh/v1/products/?limit=1",token=k) if k else "token unavailable to GitHub"
+          results["Polar signing secret present in GitHub"]=bool(os.getenv("POLAR_WEBHOOK_SECRET"))
+          open("service-check.json","w").write(json.dumps(results,indent=2))
+          PY
+          git switch --orphan service-check-result
+          git add service-check.json
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -m "Record live service check"
+          git push origin HEAD:refs/heads/service-check-${{ github.run_id }}-${{ github.run_attempt }}
