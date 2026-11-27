@@ -1,0 +1,42 @@
+name: Continuous INKORA discovery
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/continuous-discovery.yml']
+  schedule:
+    - cron: '17,47 * * * *'
+permissions:
+  contents: write
+concurrency:
+  group: continuous-discovery
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore private collector database
+        run: |
+          if git ls-remote --exit-code --heads origin collector-state; then
+            git fetch --depth=1 origin collector-state
+            git worktree add -b collector-state ../state FETCH_HEAD
+            cp ../state/leads.sqlite continuous/
+          else
+            test "$?" = 2
+            git worktree add --detach ../state HEAD
+            git -C ../state checkout --orphan collector-state
+            git -C ../state rm -rf .
+          fi
+      - name: Collect and persist leads
+        run: |
+          python continuous/collector.py
+          cp continuous/leads.sqlite continuous/leads.csv ../state/
+          cd ../state
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config user.name 'github-actions[bot]'
+          git add -f leads.sqlite leads.csv
+          if ! git diff --cached --quiet; then
+            git commit -m 'Update private lead collection'
+            git push origin HEAD:refs/heads/collector-state
+          fi
