@@ -1,7 +1,8 @@
 # File: .github/workflows/lead-crawler.yml
 # Runs the lead crawler in GitHub's cloud (no laptop) and sends what it finds to the Inkorareceptionist app.
 # Repository secrets needed:  VERCEL_APP_URL  and  WEBHOOK_SECRET
-# Private repository budget: 4 runs a day, each stopped after 16 minutes (about 1,700 of the 2,000 free minutes a month).
+# Public repository: GitHub Actions minutes are free, so it runs every 30 minutes. Nothing found is stored in the
+# repository or kept as a downloadable file: everything goes straight to the app.
 name: Lead crawler
 on:
   workflow_dispatch:
@@ -19,7 +20,7 @@ on:
         required: false
         default: "100"
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: "7,37 * * * *"
 concurrency:
   group: lead-crawler
   cancel-in-progress: false
@@ -52,14 +53,6 @@ jobs:
           fi
       - name: Find leads (the crawler sends them to the app itself)
         run: python -u oss_crawler.py --country ALL --industry "${INDUSTRY:-auto}" --cities "$CITIES" --limit "$LIMIT" --industries 2 --workers 16 --delay 0.5 --budget-min 13 --csv leads.csv
-      - name: Keep the lead list as a file that opens in Excel
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: leads-${{ github.run_number }}
-          path: leads.csv
-          if-no-files-found: ignore
-          retention-days: 30
       - name: Ask the app to process the new leads
         if: always()
         run: |
