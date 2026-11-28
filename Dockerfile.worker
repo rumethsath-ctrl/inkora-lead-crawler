@@ -1,0 +1,7 @@
+FROM python:3.12-slim
+WORKDIR /worker
+COPY continuous/collector.py continuous/providers.py continuous/worker.py ./continuous/
+COPY oss_crawler.py ./
+RUN python -m compileall -q . && python oss_crawler.py --help > /dev/null && mkdir -p /data
+VOLUME ["/data"]
+CMD ["python","-u","continuous/worker.py"]
