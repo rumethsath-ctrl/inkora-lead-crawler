@@ -140,10 +140,16 @@ def fetch(url: str, timeout: int = 15, limit: int = 600_000) -> str:
         return res.read(limit).decode("utf-8", "ignore")
 
 
+_SERVER_FAILS: dict[str, int] = {}
+
+
 def overpass(query: str) -> dict:
-    """Ask a public map server. They refuse clients without a clear User-Agent, Referer and Accept header."""
+    """Ask a public map server. They refuse clients without a clear User-Agent, Referer and Accept header.
+    A server that refused twice in this run (for example overpass-api.de answering 406) is tried last, so the
+    16-minute run is spent collecting instead of waiting on a server that keeps saying no."""
     last = "no server answered"
-    for url in OVERPASS:
+    order = sorted(OVERPASS, key=lambda u: _SERVER_FAILS.get(u, 0) >= 2)
+    for url in order:
         host = url.split("/")[2]
         req = Request(url, data=("data=" + quote(query)).encode(), method="POST", headers={
             "User-Agent": UA, "Referer": APP_DEFAULT + "/", "Accept": "application/json, text/plain, */*",
@@ -152,8 +158,10 @@ def overpass(query: str) -> dict:
             with urlopen(req, timeout=75) as res:
                 data = json.loads(res.read(30_000_000).decode("utf-8", "ignore"))
             log(f"    map server {host}: {len(data.get('elements', []))} places")
+            _SERVER_FAILS[url] = 0
             return data
         except Exception as err:  # try the next server
+            _SERVER_FAILS[url] = _SERVER_FAILS.get(url, 0) + 1
             last = f"{host}: {str(err)[:120]}"
             log(f"    map server {last}")
             time.sleep(2)
