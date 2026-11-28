@@ -1,42 +1,43 @@
 name: Continuous INKORA discovery
+# Collects public business listings and sends them straight to the Inkora Desk app (global_leads), which keeps one row
+# per email or website. Nothing found is ever written to this repository or kept as a downloadable file.
+# Repository secrets needed: VERCEL_APP_URL and WEBHOOK_SECRET.
 on:
   workflow_dispatch:
-  push:
-    paths: ['.github/workflows/continuous-discovery.yml']
+    inputs:
+      import_saved:
+        description: "One time: send the leads saved earlier on the collector-state branch to the app"
+        required: false
+        default: "false"
   schedule:
     - cron: '17,47 * * * *'
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: continuous-discovery
   cancel-in-progress: false
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 15
+    env:
+      VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
+      WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
     steps:
       - uses: actions/checkout@v4
-      - name: Restore private collector database
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Send the leads saved on the collector-state branch (one time)
+        if: ${{ github.event.inputs.import_saved == 'true' }}
         run: |
-          if git ls-remote --exit-code --heads origin collector-state; then
-            git fetch --depth=1 origin collector-state
-            git worktree add -b collector-state ../state FETCH_HEAD
-            cp ../state/leads.sqlite continuous/
-          else
-            test "$?" = 2
-            git worktree add --detach ../state HEAD
-            git -C ../state checkout --orphan collector-state
-            git -C ../state rm -rf .
-          fi
-      - name: Collect and persist leads
+          git fetch --depth=1 origin collector-state
+          git show FETCH_HEAD:leads.csv > /tmp/saved-leads.csv
+          python -u oss_crawler.py --import-csv /tmp/saved-leads.csv
+          rm -f /tmp/saved-leads.csv
+      - name: Collect and send to the app
+        if: ${{ github.event.inputs.import_saved != 'true' }}
         run: |
           python continuous/collector.py
-          cp continuous/leads.sqlite continuous/leads.csv ../state/
-          cd ../state
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git config user.name 'github-actions[bot]'
-          git add -f leads.sqlite leads.csv
-          if ! git diff --cached --quiet; then
-            git commit -m 'Update private lead collection'
-            git push origin HEAD:refs/heads/collector-state
-          fi
+          python -u oss_crawler.py --import-csv continuous/leads.csv
+          rm -f continuous/leads.csv continuous/leads.sqlite

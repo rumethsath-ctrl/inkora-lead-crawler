@@ -295,6 +295,40 @@ def send(app: str, secret: str, batch: str, leads: list[dict]) -> dict:
     return total
 
 
+def import_csv(path: str, app: str, secret: str, dry_run: bool) -> int:
+    """Send an existing lead file (for example the continuous collector's leads.csv) to the app. The app keeps one row
+    per email or website and refuses countries outside US, GB, AU, CA and AE, so sending a row twice is harmless."""
+    if not os.path.exists(path):
+        log(f"STOPPED: {path} not found")
+        return 2
+    leads = []
+    with open(path, newline="", encoding="utf-8-sig") as fh:
+        for row in csv.DictReader(fh):
+            country = (row.get("country") or "").strip().upper()
+            name = (row.get("business_name") or "").strip()
+            if country not in ALLOWED or not name:
+                continue
+            website = (row.get("website") or "").strip()
+            if website and not website.startswith(("http://", "https://")):
+                website = "https://" + website
+            email = (row.get("email") or "").strip().lower() or None
+            if not website and not email:
+                continue
+            refs = (row.get("source_refs") or "").split()
+            leads.append({k: v for k, v in {
+                "business_name": name[:160], "website": website[:300] or None, "email": email,
+                "phone": (row.get("phone") or "").strip() or None, "country": country,
+                "city": (row.get("city") or "").strip().title()[:80] or None, "industry": (row.get("industry") or "").strip()[:60] or None,
+                "source_ref": refs[0][:300] if refs else None, "score": 40 if email else 20,
+            }.items() if v not in (None, "")})
+    log(f"{len(leads)} businesses with a website or email in allowed countries")
+    if dry_run or not leads:
+        return 0
+    total = send(app, secret, "import-" + datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M"), leads)
+    log("sent to the app: " + json.dumps(total))
+    return 0
+
+
 def rotate(names: list[str], count: int, offset: int) -> list[str]:
     if count >= len(names):
         return names
@@ -312,6 +346,7 @@ def main() -> int:
     ap.add_argument("--delay", type=float, default=1.0, help="seconds to wait between websites")
     ap.add_argument("--offset", type=int, default=-1, help="rotation position (default: changes every 6 hours)")
     ap.add_argument("--csv", default="", help="CSV file to write (default: leads_<date>.csv)")
+    ap.add_argument("--import-csv", default="", help="send the businesses in this CSV (business_name, industry, country, city, website, email, phone, source_refs) to the app and stop")
     ap.add_argument("--industries", type=int, default=1, help="how many industries per run when --industry auto (rotates)")
     ap.add_argument("--workers", type=int, default=12, help="business websites checked at the same time (each site is still visited at most 3 times)")
     ap.add_argument("--budget-min", type=float, default=0, help="stop starting new cities after this many minutes, so the run ends cleanly (0 = no limit)")
@@ -328,6 +363,8 @@ def main() -> int:
     if not args.dry_run and len(secret) < 16:
         log("STOPPED: WEBHOOK_SECRET is required (or use --dry-run)")
         return 2
+    if args.import_csv:
+        return import_csv(args.import_csv, app, secret, args.dry_run)
     offset = args.offset if args.offset >= 0 else int(time.time() // (6 * 3600))
     kinds = list(INDUSTRIES)
     industries = [kinds[(offset * max(1, args.industries) + i) % len(kinds)] for i in range(max(1, args.industries))] if args.industry == "auto" else [args.industry]
