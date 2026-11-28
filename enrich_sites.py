@@ -1,0 +1,138 @@
+"""Website email finder: visits the websites of leads that have no email yet and sends back the email the business
+publishes there (home page, contact and about pages, mailto links, Cloudflare-protected addresses, schema.org data).
+
+    GET  <VERCEL_APP_URL>/api/agency/sites?limit=300   the next websites to visit (each is handed out once)
+    POST <VERCEL_APP_URL>/api/agency/sites             {"items":[{"id","email","score","signals"}]}
+    header X-Inkora-Secret: <WEBHOOK_SECRET>
+
+Only public business websites are visited, a few pages each, with a short pause per site. Nothing is stored here.
+Usage:  python enrich_sites.py --minutes 24 --workers 24
+Environment: WEBHOOK_SECRET (required), VERCEL_APP_URL (optional).
+Licence: All rights reserved (see LICENSE). Not for use outside Inkora Desk without written permission.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urljoin, urlparse
+from urllib.request import Request, urlopen
+
+from oss_crawler import APP_DEFAULT, CONTACT_LINK, EMAIL_RE, UA, fetch, log, pick_email
+
+PAGES = ("/contact", "/contact-us", "/about", "/about-us")
+CF_EMAIL = re.compile(r'data-cfemail="([0-9a-fA-F]{6,200})"')
+LD_EMAIL = re.compile(r'"email"\s*:\s*"(?:mailto:)?([^"\s]{3,120})"', re.I)
+MAILTO = re.compile(r'mailto:([^"\'?\s>]{3,120})', re.I)
+OBFUSCATED = re.compile(r"([A-Z0-9._%+-]{1,64})\s*(?:\[at\]|\(at\)|\s+at\s+)\s*([A-Z0-9-]{1,63})\s*(?:\[dot\]|\(dot\)|\s+dot\s+)\s*([A-Z]{2,24})", re.I)
+
+
+def cf_decode(hexstr: str) -> str:
+    try:
+        key = int(hexstr[:2], 16)
+        return "".join(chr(int(hexstr[i:i + 2], 16) ^ key) for i in range(2, len(hexstr), 2))
+    except ValueError:
+        return ""
+
+
+def emails_in(html: str) -> list[str]:
+    text = html.replace("%40", "@").replace("&#64;", "@").replace("&#x40;", "@")
+    found = [m for m in MAILTO.findall(text)]
+    found += [cf_decode(h) for h in CF_EMAIL.findall(html)]
+    found += LD_EMAIL.findall(text)
+    found += EMAIL_RE.findall(text)
+    found += [f"{a}@{b}.{c}" for a, b, c in OBFUSCATED.findall(text)]
+    return [e for e in found if "@" in e]
+
+
+def check(site: dict, pause: float) -> dict:
+    website, domain = site.get("website") or "", (site.get("domain") or "").lower()
+    if not website.startswith(("http://", "https://")):
+        website = "https://" + website.lstrip("/")
+    if not domain:
+        domain = urlparse(website).hostname or ""
+        domain = domain[4:] if domain.startswith("www.") else domain
+    html, email = "", None
+    try:
+        html = fetch(website, 12)
+    except Exception:
+        html = ""
+    email = pick_email(emails_in(html), domain) if html else None
+    if not email and html:
+        targets = []
+        m = CONTACT_LINK.search(html)
+        if m:
+            targets.append(urljoin(website, m.group(1)))
+        targets += [urljoin(website, p) for p in PAGES]
+        seen = set()
+        for url in targets:
+            if url in seen or len(seen) >= 3:
+                continue
+            seen.add(url)
+            try:
+                page = fetch(url, 10)
+            except Exception:
+                continue
+            html += page
+            email = pick_email(emails_in(page), domain)
+            if email:
+                break
+    booking = bool(re.search(r"book (now|online|an appointment)|online booking|schedule (an )?appointment|calendly|zocdoc|fresha|booksy", html, re.I))
+    chat = bool(re.search(r"intercom|drift\.com|tawk\.to|livechat|zendesk|crisp\.chat|tidio|hubspot", html, re.I))
+    after_hours = bool(re.search(r"after[- ]hours|closed (on )?(saturday|sunday|weekends)|leave (us )?a (message|voicemail)", html, re.I))
+    score = 15 if not html else min(100, 20 + (30 if email else 0) + (10 if site.get("phone") else 0) + (0 if chat else 10) + (0 if booking else 10) + (10 if after_hours else 0))
+    time.sleep(pause)
+    return {"id": site["id"], "email": email, "score": score,
+            "signals": {"has_chat_widget": chat, "has_online_booking": booking, "mentions_after_hours": after_hours, "website_reachable": bool(html)}}
+
+
+def call(app: str, secret: str, method: str, body: dict | None = None, query: str = "") -> dict:
+    data = json.dumps(body).encode() if body is not None else None
+    req = Request(app.rstrip("/") + "/api/agency/sites" + query, data=data, method=method,
+                  headers={"X-Inkora-Secret": secret, "Content-Type": "application/json", "User-Agent": UA})
+    with urlopen(req, timeout=90) as res:
+        return json.loads(res.read() or b"{}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--minutes", type=float, default=24, help="stop taking new batches after this many minutes")
+    ap.add_argument("--workers", type=int, default=24)
+    ap.add_argument("--batch", type=int, default=300)
+    ap.add_argument("--pause", type=float, default=0.3, help="seconds to wait after each website")
+    args = ap.parse_args()
+    secret = (os.getenv("WEBHOOK_SECRET") or "").strip()
+    app = (os.getenv("VERCEL_APP_URL") or APP_DEFAULT).strip()
+    if not secret:
+        log("WEBHOOK_SECRET is missing")
+        return 1
+    started, total, found = time.time(), 0, 0
+    while (time.time() - started) / 60 < args.minutes:
+        try:
+            sites = call(app, secret, "GET", query=f"?limit={args.batch}").get("sites") or []
+        except Exception as err:
+            log(f"could not get websites: {err}")
+            return 1
+        if not sites:
+            log("no websites left to check")
+            break
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            items = list(pool.map(lambda s: check(s, args.pause), sites))
+        for i in range(0, len(items), 200):
+            try:
+                out = call(app, secret, "POST", {"items": items[i:i + 200]})
+                found += int(out.get("found") or 0)
+            except Exception as err:
+                log(f"could not save results: {err}")
+        total += len(items)
+        log(f"checked {total} websites, {found} new emails so far ({(time.time() - started) / 60:.1f} min)")
+    log(f"done: {total} websites checked, {found} new emails")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

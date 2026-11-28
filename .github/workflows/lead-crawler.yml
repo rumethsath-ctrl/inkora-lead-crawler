@@ -1,7 +1,7 @@
 # File: .github/workflows/lead-crawler.yml
 # Runs the lead crawler in GitHub's cloud (no laptop) and sends what it finds to the Inkorareceptionist app.
 # Repository secrets needed:  VERCEL_APP_URL  and  WEBHOOK_SECRET
-# Public repository: GitHub Actions minutes are free, so it runs every 30 minutes. Nothing found is stored in the
+# Public repository: GitHub Actions minutes are free. It runs every 30 minutes for about 25 minutes, so it is almost always crawling. Nothing found is stored in the
 # repository or kept as a downloadable file: everything goes straight to the app.
 name: Lead crawler
 on:
@@ -14,7 +14,7 @@ on:
       cities:
         description: Cities per country in this run
         required: false
-        default: "3"
+        default: "8"
       limit:
         description: Businesses per city
         required: false
@@ -29,13 +29,13 @@ permissions:
 jobs:
   crawl:
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 29
     env:
       VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
       WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
       INDUSTRY: ${{ github.event.inputs.industry || '' }}
       LIMIT: ${{ github.event.inputs.limit || '100' }}
-      CITIES: ${{ github.event.inputs.cities || '3' }}
+      CITIES: ${{ github.event.inputs.cities || '8' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -52,11 +52,11 @@ jobs:
             exit 1
           fi
       - name: Find leads (the crawler sends them to the app itself)
-        run: python -u oss_crawler.py --country ALL --industry "${INDUSTRY:-auto}" --cities "$CITIES" --limit "$LIMIT" --industries 2 --workers 16 --delay 0.5 --budget-min 13 --csv leads.csv
+        run: python -u oss_crawler.py --country ALL --industry "${INDUSTRY:-auto}" --cities "$CITIES" --limit "$LIMIT" --industries 3 --workers 16 --delay 0.5 --budget-min 23 --csv leads.csv
       - name: Ask the app to process the new leads
         if: always()
         run: |
-          code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=outreach")
+          code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=verify,outreach")
           echo "HTTP $code"; head -c 600 answer.json; echo
           test "$code" = "200"
 

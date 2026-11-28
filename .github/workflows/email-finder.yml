@@ -1,0 +1,33 @@
+# File: .github/workflows/email-finder.yml
+# Website email finder: visits the websites of leads that have no email yet (enrich_sites.py) and sends the published
+# email back to the app, which then checks each address before any outreach. Runs every 30 minutes for about 25 minutes.
+# Repository secrets needed:  VERCEL_APP_URL  and  WEBHOOK_SECRET
+name: Email finder
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "22,52 * * * *"
+concurrency:
+  group: email-finder
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    timeout-minutes: 29
+    env:
+      VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
+      WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Visit websites and send back published emails
+        run: python -u enrich_sites.py --minutes 23 --workers 24 --batch 300
+      - name: Ask the app to check the new addresses
+        if: always()
+        run: |
+          code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=verify")
+          echo "HTTP $code"; head -c 600 answer.json; echo
