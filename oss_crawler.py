@@ -126,6 +126,73 @@ CITIES = {
     },
 }
 
+
+# More cities, as centres; each becomes a box of about 25 x 25 km. With one new set of cities every run (every 30 min)
+# the crawler goes round all of them in turn.
+_MORE = {
+    "US": [("Fort Worth",32.75,-97.33,"TX","America/Chicago"),("Columbus",39.96,-82.99,"OH","America/New_York"),("Charlotte",35.23,-80.84,"NC","America/New_York"),
+           ("Indianapolis",39.77,-86.16,"IN","America/Indiana/Indianapolis"),("Seattle",47.61,-122.33,"WA","America/Los_Angeles"),("Denver",39.74,-104.99,"CO","America/Denver"),
+           ("Washington",38.91,-77.04,"DC","America/New_York"),("Boston",42.36,-71.06,"MA","America/New_York"),("Nashville",36.16,-86.78,"TN","America/Chicago"),
+           ("El Paso",31.76,-106.49,"TX","America/Denver"),("Detroit",42.33,-83.05,"MI","America/Detroit"),("Oklahoma City",35.47,-97.52,"OK","America/Chicago"),
+           ("Portland",45.52,-122.68,"OR","America/Los_Angeles"),("Las Vegas",36.17,-115.14,"NV","America/Los_Angeles"),("Memphis",35.15,-90.05,"TN","America/Chicago"),
+           ("Louisville",38.25,-85.76,"KY","America/Kentucky/Louisville"),("Baltimore",39.29,-76.61,"MD","America/New_York"),("Milwaukee",43.04,-87.91,"WI","America/Chicago"),
+           ("Albuquerque",35.08,-106.65,"NM","America/Denver"),("Tucson",32.22,-110.97,"AZ","America/Phoenix"),("Fresno",36.74,-119.79,"CA","America/Los_Angeles"),
+           ("Sacramento",38.58,-121.49,"CA","America/Los_Angeles"),("Kansas City",39.10,-94.58,"MO","America/Chicago"),("Mesa",33.42,-111.83,"AZ","America/Phoenix"),
+           ("Atlanta",33.75,-84.39,"GA","America/New_York"),("Omaha",41.26,-95.94,"NE","America/Chicago"),("Colorado Springs",38.83,-104.82,"CO","America/Denver"),
+           ("Raleigh",35.78,-78.64,"NC","America/New_York"),("Long Beach",33.77,-118.19,"CA","America/Los_Angeles"),("Virginia Beach",36.85,-75.98,"VA","America/New_York"),
+           ("Minneapolis",44.98,-93.27,"MN","America/Chicago"),("Tampa",27.95,-82.46,"FL","America/New_York"),("Tulsa",36.15,-95.99,"OK","America/Chicago"),
+           ("Arlington",32.74,-97.11,"TX","America/Chicago"),("New Orleans",29.95,-90.07,"LA","America/Chicago"),("Wichita",37.69,-97.34,"KS","America/Chicago"),
+           ("Cleveland",41.50,-81.69,"OH","America/New_York"),("Bakersfield",35.37,-119.02,"CA","America/Los_Angeles"),("Aurora",39.73,-104.83,"CO","America/Denver"),
+           ("Anaheim",33.84,-117.91,"CA","America/Los_Angeles"),("Honolulu",21.31,-157.86,"HI","Pacific/Honolulu"),("Santa Ana",33.75,-117.87,"CA","America/Los_Angeles"),
+           ("Riverside",33.95,-117.40,"CA","America/Los_Angeles"),("Corpus Christi",27.80,-97.40,"TX","America/Chicago"),("Lexington",38.04,-84.50,"KY","America/New_York"),
+           ("Pittsburgh",40.44,-80.00,"PA","America/New_York"),("Anchorage",61.22,-149.90,"AK","America/Anchorage"),("Stockton",37.96,-121.29,"CA","America/Los_Angeles"),
+           ("Cincinnati",39.10,-84.51,"OH","America/New_York"),("St. Paul",44.95,-93.09,"MN","America/Chicago"),("Toledo",41.65,-83.54,"OH","America/New_York"),
+           ("Greensboro",36.07,-79.79,"NC","America/New_York"),("Newark",40.74,-74.17,"NJ","America/New_York"),("Plano",33.02,-96.70,"TX","America/Chicago"),
+           ("Henderson",36.04,-114.98,"NV","America/Los_Angeles"),("Lincoln",40.81,-96.70,"NE","America/Chicago"),("Buffalo",42.89,-78.88,"NY","America/New_York"),
+           ("Jersey City",40.73,-74.08,"NJ","America/New_York"),("Fort Wayne",41.08,-85.14,"IN","America/Indiana/Indianapolis"),("St. Louis",38.63,-90.20,"MO","America/Chicago"),
+           ("Orlando",28.54,-81.38,"FL","America/New_York"),("Chandler",33.31,-111.84,"AZ","America/Phoenix"),("Madison",43.07,-89.40,"WI","America/Chicago"),
+           ("Durham",35.99,-78.90,"NC","America/New_York"),("Lubbock",33.58,-101.86,"TX","America/Chicago"),("Laredo",27.53,-99.49,"TX","America/Chicago"),
+           ("Reno",39.53,-119.81,"NV","America/Los_Angeles"),("Boise",43.62,-116.20,"ID","America/Boise"),("Richmond",37.54,-77.44,"VA","America/New_York"),
+           ("Spokane",47.66,-117.43,"WA","America/Los_Angeles"),("Des Moines",41.59,-93.62,"IA","America/Chicago"),("Birmingham",33.52,-86.80,"AL","America/Chicago"),
+           ("Rochester",43.16,-77.61,"NY","America/New_York"),("Salt Lake City",40.76,-111.89,"UT","America/Denver"),("Grand Rapids",42.96,-85.67,"MI","America/Detroit"),
+           ("Tallahassee",30.44,-84.28,"FL","America/New_York"),("Huntsville",34.73,-86.59,"AL","America/Chicago"),("Knoxville",35.96,-83.92,"TN","America/New_York"),
+           ("Worcester",42.26,-71.80,"MA","America/New_York"),("Providence",41.82,-71.41,"RI","America/New_York"),("Chattanooga",35.05,-85.31,"TN","America/New_York"),
+           ("Fort Lauderdale",26.12,-80.14,"FL","America/New_York"),("Charleston",32.78,-79.93,"SC","America/New_York"),("Savannah",32.08,-81.09,"GA","America/New_York"),
+           ("Albany",42.65,-73.76,"NY","America/New_York"),("Hartford",41.76,-72.69,"CT","America/New_York"),("Little Rock",34.75,-92.29,"AR","America/Chicago"),
+           ("Jackson",32.30,-90.18,"MS","America/Chicago"),("Sioux Falls",43.54,-96.73,"SD","America/Chicago"),("Fargo",46.88,-96.79,"ND","America/Chicago"),
+           ("Billings",45.78,-108.50,"MT","America/Denver"),("Cheyenne",41.14,-104.82,"WY","America/Denver"),("Burlington",44.48,-73.21,"VT","America/New_York"),
+           ("Manchester NH",42.99,-71.46,"NH","America/New_York"),("Portland ME",43.66,-70.26,"ME","America/New_York"),("Wilmington",39.74,-75.55,"DE","America/New_York"),
+           ("Scottsdale",33.49,-111.93,"AZ","America/Phoenix"),("Irvine",33.68,-117.83,"CA","America/Los_Angeles"),("Naples",26.14,-81.79,"FL","America/New_York"),
+           ("Sarasota",27.34,-82.53,"FL","America/New_York"),("Boca Raton",26.37,-80.13,"FL","America/New_York"),("Ann Arbor",42.28,-83.74,"MI","America/Detroit")],
+    "GB": [("Leeds",53.80,-1.55,"England","Europe/London"),("Sheffield",53.38,-1.47,"England","Europe/London"),("Bradford",53.80,-1.76,"England","Europe/London"),
+           ("Edinburgh",55.95,-3.19,"Scotland","Europe/London"),("Liverpool",53.41,-2.98,"England","Europe/London"),("Bristol",51.45,-2.59,"England","Europe/London"),
+           ("Cardiff",51.48,-3.18,"Wales","Europe/London"),("Leicester",52.64,-1.13,"England","Europe/London"),("Coventry",52.41,-1.51,"England","Europe/London"),
+           ("Nottingham",52.95,-1.15,"England","Europe/London"),("Newcastle upon Tyne",54.98,-1.61,"England","Europe/London"),("Belfast",54.60,-5.93,"Northern Ireland","Europe/London"),
+           ("Brighton",50.82,-0.14,"England","Europe/London"),("Hull",53.74,-0.33,"England","Europe/London"),("Plymouth",50.38,-4.14,"England","Europe/London"),
+           ("Stoke-on-Trent",53.00,-2.18,"England","Europe/London"),("Wolverhampton",52.59,-2.13,"England","Europe/London"),("Derby",52.92,-1.48,"England","Europe/London"),
+           ("Southampton",50.91,-1.40,"England","Europe/London"),("Portsmouth",50.82,-1.09,"England","Europe/London"),("Aberdeen",57.15,-2.09,"Scotland","Europe/London"),
+           ("Swansea",51.62,-3.94,"Wales","Europe/London"),("Milton Keynes",52.04,-0.76,"England","Europe/London"),("Reading",51.45,-0.97,"England","Europe/London"),
+           ("Oxford",51.75,-1.26,"England","Europe/London"),("Cambridge",52.21,0.12,"England","Europe/London"),("York",53.96,-1.08,"England","Europe/London"),
+           ("Norwich",52.63,1.30,"England","Europe/London"),("Exeter",50.72,-3.53,"England","Europe/London"),("Dundee",56.46,-2.97,"Scotland","Europe/London")],
+    "AU": [("Hobart",-42.88,147.33,"TAS","Australia/Hobart"),("Darwin",-12.46,130.84,"NT","Australia/Darwin"),("Sunshine Coast",-26.65,153.07,"QLD","Australia/Brisbane"),
+           ("Wollongong",-34.42,150.89,"NSW","Australia/Sydney"),("Geelong",-38.15,144.36,"VIC","Australia/Melbourne"),("Townsville",-19.26,146.82,"QLD","Australia/Brisbane"),
+           ("Cairns",-16.92,145.77,"QLD","Australia/Brisbane"),("Toowoomba",-27.56,151.95,"QLD","Australia/Brisbane"),("Ballarat",-37.56,143.85,"VIC","Australia/Melbourne"),
+           ("Bendigo",-36.76,144.28,"VIC","Australia/Melbourne"),("Launceston",-41.43,147.14,"TAS","Australia/Hobart"),("Mackay",-21.14,149.19,"QLD","Australia/Brisbane"),
+           ("Parramatta",-33.81,151.00,"NSW","Australia/Sydney"),("Penrith",-33.75,150.69,"NSW","Australia/Sydney")],
+    "CA": [("Quebec City",46.81,-71.21,"QC","America/Toronto"),("Hamilton",43.26,-79.87,"ON","America/Toronto"),("Brampton",43.73,-79.76,"ON","America/Toronto"),
+           ("Surrey",49.19,-122.85,"BC","America/Vancouver"),("Laval",45.61,-73.71,"QC","America/Toronto"),("Halifax",44.65,-63.58,"NS","America/Halifax"),
+           ("London ON",42.98,-81.25,"ON","America/Toronto"),("Markham",43.86,-79.34,"ON","America/Toronto"),("Vaughan",43.84,-79.50,"ON","America/Toronto"),
+           ("Gatineau",45.48,-75.70,"QC","America/Toronto"),("Saskatoon",52.13,-106.67,"SK","America/Regina"),("Kitchener",43.45,-80.49,"ON","America/Toronto"),
+           ("Burnaby",49.25,-122.98,"BC","America/Vancouver"),("Windsor",42.31,-83.04,"ON","America/Toronto"),("Regina",50.45,-104.61,"SK","America/Regina"),
+           ("Richmond BC",49.17,-123.14,"BC","America/Vancouver"),("Oakville",43.47,-79.69,"ON","America/Toronto"),("Burlington ON",43.33,-79.80,"ON","America/Toronto"),
+           ("Oshawa",43.90,-78.86,"ON","America/Toronto"),("Victoria",48.43,-123.37,"BC","America/Vancouver"),("Kelowna",49.89,-119.50,"BC","America/Vancouver"),
+           ("St. John's",47.56,-52.71,"NL","America/St_Johns"),("Barrie",44.39,-79.69,"ON","America/Toronto"),("Kingston",44.23,-76.49,"ON","America/Toronto")],
+    "AE": [("Ras Al Khaimah",25.79,55.94,"Ras Al Khaimah","Asia/Dubai"),("Fujairah",25.12,56.33,"Fujairah","Asia/Dubai"),("Umm Al Quwain",25.56,55.55,"Umm Al Quwain","Asia/Dubai")],
+}
+for _cc, _rows in _MORE.items():
+    for _name, _lat, _lon, _region, _tz in _rows:
+        CITIES[_cc].setdefault(_name, (round(_lat - 0.11, 3), round(_lon - 0.14, 3), round(_lat + 0.11, 3), round(_lon + 0.14, 3), _region, _tz))
+
 EMAIL_RE = re.compile(r"[A-Z0-9][A-Z0-9._%+-]{0,63}@[A-Z0-9][A-Z0-9.-]{0,190}\.[A-Z]{2,24}", re.I)
 BAD_EMAIL = re.compile(r"\.(png|jpe?g|gif|webp|svg|css|js)$|@(sentry|example|domain|email|yourdomain|sentry-next|wixpress)\.|^(noreply|no-reply|donotreply|user|name|email|your|you|test|abuse|postmaster|privacy|dpo|webmaster)@|@\d|u003e", re.I)
 FREE_MAIL = {"gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "icloud.com", "aol.com", "live.com", "me.com", "msn.com", "yahoo.co.uk", "hotmail.co.uk", "btinternet.com", "bigpond.com"}
@@ -365,7 +432,7 @@ def main() -> int:
         return 2
     if args.import_csv:
         return import_csv(args.import_csv, app, secret, args.dry_run)
-    offset = args.offset if args.offset >= 0 else int(time.time() // (6 * 3600))
+    offset = args.offset if args.offset >= 0 else int(time.time() // 1800)   # a new set of cities every run
     kinds = list(INDUSTRIES)
     industries = [kinds[(offset * max(1, args.industries) + i) % len(kinds)] for i in range(max(1, args.industries))] if args.industry == "auto" else [args.industry]
     for industry in industries:
