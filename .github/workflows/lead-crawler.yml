@@ -59,3 +59,24 @@ jobs:
           code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=outreach")
           echo "HTTP $code"; head -c 600 answer.json; echo
           test "$code" = "200"
+
+  # GitHub switches off scheduled workflows in a public repository after 60 days without a commit.
+  # This keeps the crawler always on: when the last commit is older than 40 days it adds an empty one.
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Keep the schedule alive
+        run: |
+          last=$(git log -1 --format=%ct)
+          age=$(( ( $(date +%s) - last ) / 86400 ))
+          echo "Last commit $age days ago"
+          if [ "$age" -ge 40 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "Keep the lead crawler schedule on"
+            git push
+          fi
