@@ -13,11 +13,11 @@ on:
       cities:
         description: Cities per country in this run
         required: false
-        default: "1"
+        default: "3"
       limit:
         description: Businesses per city
         required: false
-        default: "60"
+        default: "100"
   schedule:
     - cron: "17 */6 * * *"
 concurrency:
@@ -33,8 +33,8 @@ jobs:
       VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
       WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
       INDUSTRY: ${{ github.event.inputs.industry || '' }}
-      LIMIT: ${{ github.event.inputs.limit || '60' }}
-      CITIES: ${{ github.event.inputs.cities || '1' }}
+      LIMIT: ${{ github.event.inputs.limit || '100' }}
+      CITIES: ${{ github.event.inputs.cities || '3' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -51,7 +51,7 @@ jobs:
             exit 1
           fi
       - name: Find leads (the crawler sends them to the app itself)
-        run: python -u oss_crawler.py --country ALL --industry "${INDUSTRY:-auto}" --cities "$CITIES" --limit "$LIMIT" --delay 1 --csv leads.csv
+        run: python -u oss_crawler.py --country ALL --industry "${INDUSTRY:-auto}" --cities "$CITIES" --limit "$LIMIT" --industries 2 --workers 16 --delay 0.5 --budget-min 13 --csv leads.csv
       - name: Keep the lead list as a file that opens in Excel
         if: always()
         uses: actions/upload-artifact@v4

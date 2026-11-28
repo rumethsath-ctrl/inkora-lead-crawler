@@ -25,6 +25,7 @@ import time
 from datetime import date, datetime, timezone
 from urllib.parse import quote, urljoin, urlparse
 from urllib.request import Request, urlopen
+from concurrent.futures import ThreadPoolExecutor
 
 ALLOWED = ("US", "GB", "AU", "CA", "AE")
 APP_DEFAULT = "https://inkora-receptionist.vercel.app"
@@ -304,6 +305,9 @@ def main() -> int:
     ap.add_argument("--delay", type=float, default=1.0, help="seconds to wait between websites")
     ap.add_argument("--offset", type=int, default=-1, help="rotation position (default: changes every 6 hours)")
     ap.add_argument("--csv", default="", help="CSV file to write (default: leads_<date>.csv)")
+    ap.add_argument("--industries", type=int, default=1, help="how many industries per run when --industry auto (rotates)")
+    ap.add_argument("--workers", type=int, default=12, help="business websites checked at the same time (each site is still visited at most 3 times)")
+    ap.add_argument("--budget-min", type=float, default=0, help="stop starting new cities after this many minutes, so the run ends cleanly (0 = no limit)")
     ap.add_argument("--dry-run", action="store_true", help="find and score, write the CSV, send nothing")
     args = ap.parse_args()
 
@@ -319,17 +323,25 @@ def main() -> int:
         return 2
     offset = args.offset if args.offset >= 0 else int(time.time() // (6 * 3600))
     kinds = list(INDUSTRIES)
-    industry = kinds[offset % len(kinds)] if args.industry == "auto" else args.industry
-    if industry not in INDUSTRIES:
-        log(f"STOPPED: unknown industry {industry}")
-        return 2
+    industries = [kinds[(offset * max(1, args.industries) + i) % len(kinds)] for i in range(max(1, args.industries))] if args.industry == "auto" else [args.industry]
+    for industry in industries:
+        if industry not in INDUSTRIES:
+            log(f"STOPPED: unknown industry {industry}")
+            return 2
+    started = time.time()
+
+    def over() -> bool:
+        return args.budget_min > 0 and (time.time() - started) / 60 >= args.budget_min
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M")
     csv_path = args.csv or f"leads_{date.today().isoformat()}.csv"
     all_leads, failed, done = [], 0, 0
-    for country in countries:
+    jobs = [(industry, country) for industry in industries for country in countries]
+    for industry, country in jobs:
         names = list(CITIES[country])
         chosen = [args.city] if args.city else rotate(names, max(1, args.cities), offset)
         for city in chosen:
+            if over():
+                break
             if city not in CITIES[country]:
                 log(f"{country} {city}: not in the built-in city list, left out")
                 continue
@@ -341,7 +353,8 @@ def main() -> int:
                 log(f"    map search failed: {str(err)[:160]}")
                 continue
             done += 1
-            leads = [enrich(lead, args.delay) for lead in found]
+            with ThreadPoolExecutor(max_workers=max(1, min(args.workers, 32))) as pool:
+                leads = list(pool.map(lambda lead: enrich(lead, args.delay), found))
             with_email = sum(1 for lead in leads if lead.get("email"))
             log(f"    {len(leads)} businesses with a website, {with_email} with a public email")
             all_leads.extend(leads)
@@ -352,6 +365,8 @@ def main() -> int:
                     failed += 1
                     log(f"    sending failed: {str(err)[:160]}")
             time.sleep(3)
+    if over():
+        log(f"time budget of {args.budget_min:g} minutes reached: stopped starting new cities; everything found was sent")
     columns = ["business_name", "industry", "country", "region", "city", "website", "email", "email_status", "phone", "score", "source_ref"]
     new_file = not os.path.exists(csv_path)
     with open(csv_path, "a", newline="", encoding="utf-8-sig") as fh:
