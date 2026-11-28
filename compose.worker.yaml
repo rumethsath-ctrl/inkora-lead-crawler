@@ -1,0 +1,13 @@
+services:
+  crawler:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    environment:
+      VERCEL_APP_URL: ${VERCEL_APP_URL:?Set the app URL}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set the webhook secret}
+    volumes:
+      - progress:/data
+volumes:
+  progress:
