@@ -31,9 +31,11 @@ ALLOWED = ("US", "GB", "AU", "CA", "AE")
 APP_DEFAULT = "https://inkora-receptionist.vercel.app"
 UA = "InkoraReceptionist-LeadFinder/2.0 (https://inkora-receptionist.vercel.app)"
 BROWSER_UA = "Mozilla/5.0 (compatible; InkoraReceptionist-LeadFinder/2.0; +https://inkora-receptionist.vercel.app)"
+# overpass-api.de now answers heavy clients with 406 and bans those that retry (OSM community, June 2026), so it is not
+# used; the other public instances get small queries (one tag at a time, a few hundred results) that finish in time.
 OVERPASS = (
-    "https://overpass-api.de/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
 )
 
@@ -156,7 +158,7 @@ def overpass(query: str) -> dict:
             "User-Agent": UA, "Referer": APP_DEFAULT + "/", "Accept": "application/json, text/plain, */*",
             "Accept-Language": "en", "Content-Type": "application/x-www-form-urlencoded"})
         try:
-            with urlopen(req, timeout=75) as res:
+            with urlopen(req, timeout=40) as res:
                 data = json.loads(res.read(30_000_000).decode("utf-8", "ignore"))
             log(f"    map server {host}: {len(data.get('elements', []))} places")
             _SERVER_FAILS[url] = 0
@@ -172,13 +174,18 @@ def overpass(query: str) -> dict:
 def discover(country: str, city: str, industry: str, limit: int) -> list[dict]:
     south, west, north, east, region, tz = CITIES[country][city]
     box = f"({south},{west},{north},{east})"
-    parts = []
+    elements = []
     for tag in INDUSTRIES[industry]:
-        for site in ('["website"]', '["contact:website"]'):
-            parts.append(f"nwr{tag}{site}{box};")
-    query = f"[out:json][timeout:50];({''.join(parts)});out center tags {max(1, min(limit * 3, 600))};"
+        # one small query per tag: [timeout:25] and a result cap keep each request light for the public servers
+        query = f"[out:json][timeout:25];(nwr{tag}[\"website\"]{box};nwr{tag}[\"contact:website\"]{box};);out tags {max(1, min(limit * 2, 300))};"
+        try:
+            elements += overpass(query).get("elements", [])
+        except Exception as err:
+            log(f"    {tag}: {str(err)[:120]}")
+        if len(elements) >= limit * 2:
+            break
     found, seen = [], set()
-    for item in overpass(query).get("elements", []):
+    for item in elements:
         tags = item.get("tags", {})
         name = (tags.get("name") or "").strip()
         website = (tags.get("website") or tags.get("contact:website") or "").strip()
