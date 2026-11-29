@@ -1,14 +1,18 @@
 name: Continuous INKORA discovery
-# Collects public business listings and sends them straight to the Inkora Desk app (global_leads), which keeps one row
-# per email or website. Nothing found is ever written to this repository or kept as a downloadable file.
-# Repository secrets needed: VERCEL_APP_URL and WEBHOOK_SECRET.
 on:
   workflow_dispatch:
     inputs:
       import_saved:
-        description: "One time: send the leads saved earlier on the collector-state branch to the app"
-        required: false
-        default: "false"
+        description: One-time import of the former collector-state CSV
+        type: boolean
+        default: false
+      dry_run:
+        description: Count eligible listings without sending them to INKORA
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ['.github/workflows/continuous-discovery.yml']
   schedule:
     - cron: '17,47 * * * *'
 permissions:
@@ -18,26 +22,50 @@ concurrency:
   cancel-in-progress: false
 jobs:
   collect:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 16
     env:
       VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
       WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+      INKORA_OVERTURE_ENABLED: ${{ vars.INKORA_OVERTURE_ENABLED }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Send the leads saved on the collector-state branch (one time)
-        if: ${{ github.event.inputs.import_saved == 'true' }}
+      - name: Test source delivery and cursor handling
+        run: python -m unittest discover -s continuous -p 'test_lead_pipeline.py'
+      - name: Install the optional Overture dependency
+        if: vars.INKORA_OVERTURE_ENABLED == '1' || vars.INKORA_OVERTURE_ENABLED == 'true'
+        run: python -m pip install --requirement continuous/requirements-overture.txt
+      - name: Restore source positions
+        if: inputs.import_saved != true && inputs.dry_run != true
+        uses: actions/cache/restore@v4
+        with:
+          path: .inkora-lead-state/progress.sqlite
+          key: lead-cursors-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: lead-cursors-v1-
+      - name: Collect and deliver to INKORA
+        if: inputs.import_saved != true && inputs.dry_run != true
+        id: collect
+        run: python -u continuous/lead_pipeline.py --state .inkora-lead-state/progress.sqlite
+      - name: Preserve source positions
+        if: always() && (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') && hashFiles('.inkora-lead-state/progress.sqlite') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .inkora-lead-state/progress.sqlite
+          key: lead-cursors-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Probe sources without importing
+        if: inputs.dry_run == true && inputs.import_saved != true
+        run: python -u continuous/lead_pipeline.py --dry-run --state "$RUNNER_TEMP/unused.sqlite"
+      - name: Import the former collector-state CSV
+        if: inputs.import_saved == true && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git fetch --depth=1 origin collector-state
-          git show FETCH_HEAD:leads.csv > /tmp/saved-leads.csv
-          python -u oss_crawler.py --import-csv /tmp/saved-leads.csv
-          rm -f /tmp/saved-leads.csv
-      - name: Collect and send to the app
-        if: ${{ github.event.inputs.import_saved != 'true' }}
-        run: |
-          python continuous/collector.py
-          python -u oss_crawler.py --import-csv continuous/leads.csv
-          rm -f continuous/leads.csv continuous/leads.sqlite
+          gh api "repos/$GITHUB_REPOSITORY/contents/leads.csv?ref=collector-state" \
+            --header 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/saved-leads.csv"
+          python -u oss_crawler.py --import-csv "$RUNNER_TEMP/saved-leads.csv"

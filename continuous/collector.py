@@ -31,11 +31,17 @@ def nyc(cursor):
         rows.append(dict(business_name=x.get("dba_trade_name") or x.get("business_name"), industry=x.get("business_category"), country="US", city=x.get("address_city"), address=" ".join(filter(None,[x.get("address_building"), x.get("address_street_name")])), phone=x.get("contact_phone"), source_ref=NY+"?"+urlencode({"license_nbr":x["license_nbr"]})))
     return rows, data[-1]["license_nbr"] if len(data)==500 else "", len(data)<500
 
-def osm(cursor):
-    cities = json.loads((ROOT/"cities.json").read_text(encoding="utf-8-sig")) if (ROOT/"cities.json").exists() else CITIES
+def osm(cursor, cities=None):
+    if cities is None:
+        cities = json.loads((ROOT/"cities.json").read_text(encoding="utf-8-sig")) if (ROOT/"cities.json").exists() else CITIES
     index = int(cursor or 0) % len(cities)
     country, city, lat, lon = cities[index]
-    query = f'[out:json][timeout:40];nwr(around:3000,{float(lat)},{float(lon)})[name][~"^(amenity|healthcare|shop|craft|office|tourism|leisure)$"~"."];out tags;'
+    scope = f'(around:3000,{float(lat)},{float(lon)})'
+    kind = '[~"^(amenity|healthcare|shop|craft|office|tourism|leisure)$"~"."]'
+    query = (
+        f'[out:json][timeout:30];(nwr{scope}[name]{kind}[~"^(contact:)?website$"~"."];'
+        f'nwr{scope}[name]{kind}[~"^(contact:)?email$"~"."];);out tags 225;'
+    )
     try:
         data = fetch("https://overpass-api.de/api/interpreter", {"data":query})
     except OSError:
@@ -124,6 +130,3 @@ def main():
         time.sleep(60)
 if __name__=="__main__":
     main()
-
-
-

@@ -24,7 +24,7 @@ import sys
 import time
 from datetime import date, datetime, timezone
 from urllib.parse import quote, urljoin, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from concurrent.futures import ThreadPoolExecutor
 
 ALLOWED = ("US", "GB", "AU", "CA", "AE")
@@ -348,15 +348,25 @@ def enrich(lead: dict, delay: float) -> dict:
     return lead
 
 
+class RejectLeadRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # The webhook credential belongs only on the configured INKORA endpoint.
+        return None
+
+
 def send(app: str, secret: str, batch: str, leads: list[dict]) -> dict:
     keep = ("business_name", "website", "email", "email_status", "country", "region", "city", "timezone", "industry", "phone", "score", "signals", "source_ref")
     rows = [{k: lead[k] for k in keep if lead.get(k) not in (None, "")} for lead in leads]
     total = {"received": 0, "inserted": 0, "updated": 0, "outside_markets": 0, "invalid": 0, "suppressed": 0}
+    opener = build_opener(RejectLeadRedirects())
     for i in range(0, len(rows), 500):
-        body = json.dumps({"source": "oss_crawler", "crawl_batch": batch, "leads": rows[i:i + 500]}).encode()
+        page = rows[i:i + 500]
+        body = json.dumps({"source": "oss_crawler", "crawl_batch": batch, "leads": page}).encode()
         req = Request(app.rstrip("/") + "/api/agency/leads", data=body, method="POST", headers={"X-Inkora-Secret": secret, "Content-Type": "application/json", "User-Agent": UA})
-        with urlopen(req, timeout=60) as res:
+        with opener.open(req, timeout=60) as res:
             answer = json.loads(res.read().decode() or "{}")
+        if not isinstance(answer, dict) or answer.get("ok") is False or answer.get("received") != len(page):
+            raise RuntimeError("INKORA lead intake did not acknowledge the complete batch")
         for key in total:
             total[key] += int(answer.get(key) or 0)
     return total

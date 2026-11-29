@@ -7,6 +7,7 @@ services:
     environment:
       VERCEL_APP_URL: ${VERCEL_APP_URL:?Set the app URL}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set the webhook secret}
+      INKORA_OVERTURE_ENABLED: ${INKORA_OVERTURE_ENABLED:-0}
     volumes:
       - progress:/data
 volumes:
