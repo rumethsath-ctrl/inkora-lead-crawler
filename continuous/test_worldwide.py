@@ -3,7 +3,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from extended_regions import extended_regions
 from overture_source import Area, region_files
+from world_regions import _overlaps
 from worldwide import areas, places, registry_pages
 
 
@@ -14,6 +16,17 @@ class WorldwideTests(unittest.TestCase):
         self.assertEqual(regions[0].country, "LK")
         self.assertNotIn("US", {region.country for region in regions})
         self.assertEqual(len(regions), len(set(regions)))
+
+    def test_extra_areas_include_established_countries_and_preserve_original_queue(self):
+        original = areas()
+        extra = [Area(*area) for area in extended_regions()]
+        countries = {area.country for area in extra}
+        self.assertTrue({"US", "GB", "CA", "AU", "AE"} <= countries)
+        self.assertEqual(len(extra), len(set(extra)))
+        for region in extra:
+            self.assertFalse(any(
+                region.country == item.country and _overlaps(region.bbox, item.bbox) for item in original
+            ))
 
     def test_index_accepts_only_the_dated_official_place_assets(self):
         area = Area("LK", "Colombo", (79.8, 6.8, 79.9, 7))

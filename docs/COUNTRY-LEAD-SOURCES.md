@@ -2,6 +2,18 @@
 
 The Worldwide Lead Research workflow reads these public sources and imports eligible organization listings with published websites into INKORA Desk. Filter **Country code** to see a market. The crawler keeps a confirmed page cursor per source, retries independently, and retains the publisher and data licence with each record. The GitHub Actions cache contains progress only.
 
+## Worldwide sources
+
+| Source | Coverage | Technology and terms |
+| --- | --- | --- |
+| Overture Maps Places | 2,763 city search areas across 246 country and territory codes. The expanded queue includes 2,217 additional city areas and has its own progress cursor. | [DuckDB](https://github.com/duckdb/duckdb) reads [Overture Places](https://docs.overturemaps.org/guides/places/) by indexed region. Search areas were derived from [Natural Earth public-domain places](https://www.naturalearthdata.com/about/terms-of-use/) and [GeoNames city data](https://www.geonames.org/export/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). INKORA converts published coordinates into search rectangles. |
+| Wikidata | Rotates all 249 assigned ISO country and territory codes for hospitals, hotels, restaurants and cafés with an official website statement. | [QLever](https://github.com/ad-freiburg/qlever) powers the [Wikimedia Wikidata Query Service](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/API). [CC0 structured data](https://www.wikidata.org/wiki/Wikidata:Data_access). |
+| Research Organization Registry | Rotates 249 country and territory codes for healthcare, education and research companies with a website. Results depend on ROR records and its paginated API. | [ROR API project](https://github.com/ror-community/ror-api) · [CC0 registry data](https://ror.org/about/) · [API pagination](https://ror.readme.io/docs/api-paging). |
+
+Each source returns what its published dataset contains. Some remote territories have no suitable city area or business listings. The search queues track geographic reach and do not represent a count of businesses.
+
+## Country directories
+
 | Code | Coverage | GitHub project or tool | Official data and terms |
 | --- | --- | --- | --- |
 | `AU` | Australian registered charities with published websites in health, education or welfare | [CKAN DataStore](https://github.com/ckan/ckan), used through the official public API | [Australian Charities and Not-for-profits Commission, ACNC Register](https://www.acnc.gov.au/charity/about-charity-register/download-charity-register-data) · [Data catalogue](https://data.gov.au/data/dataset/acnc-register) · [CC BY 3.0 Australia](https://creativecommons.org/licenses/by/3.0/au/) |

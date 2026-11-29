@@ -12,6 +12,8 @@ on:
       - '.github/workflows/worldwide-discovery.yml'
       - 'continuous/worldwide.py'
       - 'continuous/*_source.py'
+      - 'continuous/extended_regions.*'
+      - 'continuous/wikidata_countries.json'
       - 'continuous/test_worldwide.py'
   schedule:
     - cron: '12,42 * * * *'
@@ -24,7 +26,7 @@ jobs:
   research:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
       WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}

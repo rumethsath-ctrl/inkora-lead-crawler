@@ -12,10 +12,13 @@ from urllib.request import Request, build_opener
 from americas_source import americas_leads
 from asia_source import asia_leads
 from australia_source import australia_leads
+from extended_regions import extended_regions
 from germany_source import germany_hospital_leads
 from germanic_source import germanic_leads
 from new_zealand_source import new_zealand_leads
 from overture_source import Area, OverturePlacesSource
+from ror_source import ror_leads
+from wikidata_source import wikidata_leads
 from world_regions import world_regions
 from official_world_source import ted_award_winners
 
@@ -32,6 +35,8 @@ REGISTRIES = (
     ("nz_charities", "new-zealand-charities", "New Zealand Charities", new_zealand_leads, 7),
     ("de_hospitals", "germany-hospital-directory", "Germany Hospital Directory", germany_hospital_leads, 90),
     ("mx_denue", "mexico-inegi-denue", "Mexico DENUE", americas_leads, 60),
+    ("wikidata", "wikidata-business-websites", "Wikidata", wikidata_leads, 14),
+    ("ror", "ror-research-organizations", "Research Organization Registry", ror_leads, 30),
 )
 
 
@@ -86,7 +91,7 @@ def verify_saved(app, secret):
     opener = build_opener(RejectLeadRedirects())
     endpoint = app + "/api/agency/research-leads"
     headers = {"X-Inkora-Secret": secret}
-    for country in ("", "LK", "AU", "TW", "IT", "NZ", "DE", "MX"):
+    for country in ("", "LK", "AU", "TW", "IT", "NZ", "DE", "MX", "IN", "BR", "ZA"):
         cursor = None
         seen = set()
         sources = set()
@@ -114,11 +119,11 @@ def verify_saved(app, secret):
             raise RuntimeError("The research page is still empty")
 
 
-def places(state, source, runs, deliver, persist):
-    world = state.get("places", {})
+def places(state, source, runs, deliver, persist, key="places", label="Overture"):
+    world = state.get(key, {})
     if world.get("queue") != source.queue_id:
         world = {"queue": source.queue_id, "next": 0, "positions": {}, "done": []}
-    state["places"] = world
+    state[key] = world
     if world.get("due", 0) > time.time():
         return 0, 0
     if len(world["done"]) >= len(source.areas):
@@ -144,10 +149,10 @@ def places(state, source, runs, deliver, persist):
                 world["positions"].pop(str(idx), None)
                 done.add(idx)
                 world["done"] = sorted(done)
-            print(f"Overture {area.country}: checked={len(rows)} saved={counts['saved']}", flush=True)
+            print(f"{label} {area.country}: checked={len(rows)} saved={counts['saved']}", flush=True)
             succeeded += 1
         except Exception as error:
-            print(f"Overture {area.country}: {error_tag(error)}; region remains queued", flush=True)
+            print(f"{label} {area.country}: {error_tag(error)}; region remains queued", flush=True)
         if len(done) == len(source.areas):
             world["due"] = time.time() + 7 * 86400
         persist(state)
@@ -183,6 +188,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--areas", type=int, choices=range(1, 7), default=4)
+    parser.add_argument("--extended-areas", type=int, choices=range(0, 5), default=2)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--probe", action="store_true")
@@ -216,6 +222,8 @@ def main():
             print(f"INKORA research storage readiness: {error_tag(error)}", flush=True)
         return 1
     source = OverturePlacesSource(areas=areas(), page_size=100, timeout=75, use_index=True)
+    extra_source = OverturePlacesSource(areas=[Area(*region) for region in extended_regions()],
+                                        page_size=100, timeout=50, use_index=True)
     state = {} if args.dry_run else resume(args.state)
 
     def deliver(name, rows):
@@ -226,9 +234,13 @@ def main():
             checkpoint(current, args.state)
 
     print(f"World queue: {len(source.areas)} areas across {len({item.country for item in source.areas})} markets", flush=True)
-    first = registry_pages(state, deliver, persist)
-    second = places(state, source, args.areas, deliver, persist)
-    return int(first[0] + second[0] > 0 and first[1] + second[1] == 0)
+    print(f"Expanded queue: {len(extra_source.areas)} additional city areas across "
+          f"{len({item.country for item in extra_source.areas})} markets", flush=True)
+    results = [registry_pages(state, deliver, persist), places(state, source, args.areas, deliver, persist)]
+    if args.extended_areas:
+        results.append(places(state, extra_source, args.extended_areas, deliver, persist,
+                              key="expanded_places", label="Overture extended"))
+    return int(any(attempted for attempted, _ in results) and not any(succeeded for _, succeeded in results))
 
 
 if __name__ == "__main__":
