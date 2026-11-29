@@ -19,6 +19,14 @@ on:
         description: Businesses per city
         required: false
         default: "100"
+      recovery_attempt:
+        description: Automatic recovery attempt
+        required: false
+        default: "0"
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/lead-crawler.yml'
   schedule:
     - cron: "7,37 * * * *"
 concurrency:
@@ -27,6 +35,27 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  worldwide-watchdog:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Resume worldwide discovery if its schedule was missed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          recent=$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          active=$(date -u -d '50 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow worldwide-discovery.yml --branch main --limit 12 --json status,createdAt)
+          if jq -e --arg recent "$recent" --arg active "$active" \
+            'any(.[]; .createdAt >= $recent or (.status != "completed" and .createdAt >= $active))' <<<"$runs" >/dev/null; then
+            echo "Worldwide discovery already ran or is active."
+          else
+            gh workflow run worldwide-discovery.yml --repo "$GITHUB_REPOSITORY" --ref main
+          fi
+
   crawl:
     runs-on: ubuntu-latest
     timeout-minutes: 29
@@ -55,6 +84,8 @@ jobs:
         run: python -u oss_crawler.py --country ALL --industry "${INDUSTRY:-auto}" --cities "$CITIES" --limit "$LIMIT" --industries 3 --workers 16 --delay 0.5 --budget-min 23 --csv leads.csv
       - name: Ask the app to process the new leads
         if: always()
+        continue-on-error: true
+        timeout-minutes: 4
         run: |
           code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=verify,outreach")
           echo "HTTP $code"; head -c 600 answer.json; echo
@@ -67,38 +98,32 @@ jobs:
           done
           test "$code" = "200"
 
-  # GitHub's own timer often skips runs (once in 17 hours overnight), so each run starts the next one itself.
-  # The timer above stays as a restart if this chain ever breaks. Only one run at a time (concurrency group).
+  # A completed collection continues the cloud loop. Failed collections get bounded retries.
   next:
     needs: crawl
-    if: needs.crawl.result == 'success' && github.ref == 'refs/heads/main'
+    if: always() && !cancelled() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     permissions:
       actions: write
     steps:
       - name: Start the next run
         env:
           GH_TOKEN: ${{ github.token }}
+          COLLECTION_RESULT: ${{ needs.crawl.result }}
+          RECOVERY_ATTEMPT: ${{ inputs.recovery_attempt || '0' }}
         run: |
-          gh workflow run lead-crawler.yml --repo "$GITHUB_REPOSITORY" --ref main
-          # new leads with only a website: look for their email straight away (one finder at a time)
-          gh workflow run email-finder.yml --repo "$GITHUB_REPOSITORY" --ref main
-      - name: Resume worldwide discovery if its schedule was missed
-        if: always()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          recent=$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
-          active=$(date -u -d '50 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
-          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow worldwide-discovery.yml --branch main --limit 12 --json status,createdAt)
-          if jq -e --arg recent "$recent" --arg active "$active" \
-            'any(.[]; .createdAt >= $recent or (.status != "completed" and .createdAt >= $active))' <<<"$runs" >/dev/null; then
-            echo "Worldwide discovery already ran or is active."
-          else
-            gh workflow run worldwide-discovery.yml --repo "$GITHUB_REPOSITORY" --ref main
+          if [ "$COLLECTION_RESULT" = 'success' ]; then
+            gh workflow run lead-crawler.yml --repo "$GITHUB_REPOSITORY" --ref main
+            gh workflow run email-finder.yml --repo "$GITHUB_REPOSITORY" --ref main
+            exit
           fi
+          case "$RECOVERY_ATTEMPT" in
+            0|1|2) attempt=$((RECOVERY_ATTEMPT + 1)) ;;
+            *) echo "Collection retries exhausted. The scheduled run can start again."; exit 0 ;;
+          esac
+          sleep 120
+          gh workflow run lead-crawler.yml --repo "$GITHUB_REPOSITORY" --ref main -f recovery_attempt="$attempt"
 
   # GitHub switches off scheduled workflows in a public repository after 60 days without a commit.
   # This keeps the crawler always on: when the last commit is older than 40 days it adds an empty one.
