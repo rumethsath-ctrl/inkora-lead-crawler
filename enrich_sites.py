@@ -23,6 +23,7 @@ from urllib.parse import urljoin, urlparse
 from urllib.request import Request, urlopen
 
 from oss_crawler import APP_DEFAULT, CONTACT_LINK, EMAIL_RE, UA, fetch, log, pick_email
+from site_structured_contacts import find_structured_contact
 
 PAGES = ("/contact", "/contact-us", "/about", "/about-us")
 CF_EMAIL = re.compile(r'data-cfemail="([0-9a-fA-F]{6,200})"')
@@ -49,6 +50,17 @@ def emails_in(html: str) -> list[str]:
     return [e for e in found if "@" in e]
 
 
+def find_page_email(page: str, url: str, domain: str) -> tuple[str | None, str | None]:
+    try:
+        email, syntax = find_structured_contact(page, url, domain)
+        if email:
+            return email, "schema_org_" + syntax.replace("-", "_")
+    except (ImportError, ValueError, TypeError, RecursionError):
+        pass
+    email = pick_email(emails_in(page), domain)
+    return email, "public_website" if email else None
+
+
 def check(site: dict, pause: float) -> dict:
     website, domain = site.get("website") or "", (site.get("domain") or "").lower()
     if not website.startswith(("http://", "https://")):
@@ -61,7 +73,7 @@ def check(site: dict, pause: float) -> dict:
         html = fetch(website, 12)
     except Exception:
         html = ""
-    email = pick_email(emails_in(html), domain) if html else None
+    email, email_method = find_page_email(html, website, domain) if html else (None, None)
     if not email and html:
         targets = []
         m = CONTACT_LINK.search(html)
@@ -78,7 +90,7 @@ def check(site: dict, pause: float) -> dict:
             except Exception:
                 continue
             html += page
-            email = pick_email(emails_in(page), domain)
+            email, email_method = find_page_email(page, url, domain)
             if email:
                 break
     booking = bool(re.search(r"book (now|online|an appointment)|online booking|schedule (an )?appointment|calendly|zocdoc|fresha|booksy", html, re.I))
@@ -87,7 +99,8 @@ def check(site: dict, pause: float) -> dict:
     score = 15 if not html else min(100, 20 + (30 if email else 0) + (10 if site.get("phone") else 0) + (0 if chat else 10) + (0 if booking else 10) + (10 if after_hours else 0))
     time.sleep(pause)
     return {"id": site["id"], "email": email, "score": score,
-            "signals": {"has_chat_widget": chat, "has_online_booking": booking, "mentions_after_hours": after_hours, "website_reachable": bool(html)}}
+            "signals": {"has_chat_widget": chat, "has_online_booking": booking, "mentions_after_hours": after_hours, "website_reachable": bool(html),
+                        **({"email_source_method": email_method} if email_method else {})}}
 
 
 def call(app: str, secret: str, method: str, body: dict | None = None, query: str = "") -> dict:
