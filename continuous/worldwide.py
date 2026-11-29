@@ -9,9 +9,12 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener
 
+from americas_source import americas_leads
 from asia_source import asia_leads
 from australia_source import australia_leads
+from germany_source import germany_hospital_leads
 from germanic_source import germanic_leads
+from new_zealand_source import new_zealand_leads
 from overture_source import Area, OverturePlacesSource
 from world_regions import world_regions
 from official_world_source import ted_award_winners
@@ -26,6 +29,9 @@ REGISTRIES = (
     ("acnc", "australia-acnc", "Australia ACNC", australia_leads, 7),
     ("taiwan", "taiwan-tourism", "Taiwan Tourism", asia_leads, 14),
     ("south_tyrol", "south-tyrol-lts", "Italy South Tyrol", germanic_leads, 14),
+    ("nz_charities", "new-zealand-charities", "New Zealand Charities", new_zealand_leads, 7),
+    ("de_hospitals", "germany-hospital-directory", "Germany Hospital Directory", germany_hospital_leads, 90),
+    ("mx_denue", "mexico-inegi-denue", "Mexico DENUE", americas_leads, 60),
 )
 
 
@@ -80,10 +86,11 @@ def verify_saved(app, secret):
     opener = build_opener(RejectLeadRedirects())
     endpoint = app + "/api/agency/research-leads"
     headers = {"X-Inkora-Secret": secret}
-    for country in ("", "LK"):
+    for country in ("", "LK", "AU", "TW", "IT", "NZ", "DE", "MX"):
         cursor = None
         seen = set()
-        for _ in range(2 if country else 1):
+        sources = set()
+        for _ in range(2 if country == "LK" else 1):
             query = {"country": country}
             if cursor:
                 query["before"] = cursor
@@ -96,10 +103,13 @@ def verify_saved(app, secret):
                 if not row.get("website") or (country and row.get("country") != country) or row["id"] in seen:
                     raise RuntimeError("INKORA returned an invalid or duplicate listing")
                 seen.add(row["id"])
+                if isinstance(row.get("source_name"), str):
+                    sources.add(row["source_name"])
             cursor = data.get("next")
             if not cursor:
                 break
-        print(f"INKORA readback {country or 'worldwide'}: {len(seen)} saved listings verified", flush=True)
+        print(f"INKORA readback {country or 'worldwide'}: {len(seen)} saved listings verified"
+              f" — {', '.join(sorted(sources))}", flush=True)
         if not country and not seen:
             raise RuntimeError("The research page is still empty")
 
