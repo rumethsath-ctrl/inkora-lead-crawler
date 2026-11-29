@@ -71,9 +71,12 @@ def structured_contacts(page, url):
 
 def find_structured_contact(page, url, domain):
     """Return an explicitly published organizational mailbox for this business site."""
-    hosts = {name.casefold().rstrip(".").removeprefix("www.") for name in (domain, urlsplit(url).hostname or "")}
+    page_host = (urlsplit(url).hostname or "").casefold().rstrip(".").removeprefix("www.")
+    business_host = (domain or page_host).casefold().rstrip(".").removeprefix("www.")
+    if page_host != business_host:
+        return None, None
     for address, method in structured_contacts(page, url):
         match = ADDRESS.fullmatch(address)
-        if match and ROLE.fullmatch(match[1]) and match[2].removeprefix("www.") in hosts:
+        if match and ROLE.fullmatch(match[1]) and match[2].removeprefix("www.") == business_host:
             return address, method
     return None, None

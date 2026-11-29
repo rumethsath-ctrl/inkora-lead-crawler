@@ -47,6 +47,16 @@ class WebsiteFinderTests(unittest.TestCase):
         )
         self.assertEqual(result, ("hello@firm.example.org", "public_website"))
 
+    def test_structured_method_refuses_other_business_page(self):
+        page = """<script type="application/ld+json">
+            {"@context":"https://schema.org","@type":"Organization",
+             "email":"info@wrong.example.org"}
+            </script>"""
+        self.assertEqual(
+            find_structured_contact(page, "https://wrong.example.org/contact", "firm.example.org"),
+            (None, None),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

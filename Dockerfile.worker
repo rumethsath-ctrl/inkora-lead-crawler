@@ -2,7 +2,7 @@ FROM python:3.12-slim
 WORKDIR /worker
 COPY continuous/requirements-overture.txt ./continuous/requirements-overture.txt
 RUN python -m pip install --no-cache-dir --requirement continuous/requirements-overture.txt
-COPY continuous/collector.py continuous/providers.py continuous/worker.py continuous/lead_pipeline.py continuous/registry_sources.py continuous/overture_source.py ./continuous/
+COPY continuous/collector.py continuous/providers.py continuous/worker.py continuous/lead_pipeline.py continuous/registry_sources.py continuous/overture_source.py continuous/uk_source.py continuous/regional_source.py continuous/us_health_source.py ./continuous/
 COPY oss_crawler.py ./
 RUN python -m compileall -q . && python continuous/lead_pipeline.py --help > /dev/null && mkdir -p /data
 VOLUME ["/data"]

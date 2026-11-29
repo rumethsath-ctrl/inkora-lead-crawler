@@ -16,6 +16,9 @@ from urllib.parse import urlsplit, urlunsplit
 from collector import CITIES, fetch, osm
 from providers import wikidata
 from registry_sources import nyc_certified_businesses, quebec_hotels
+from regional_source import regional_businesses
+from uk_source import uk_businesses
+from us_health_source import us_indiana_hospitals
 from overture_source import OverturePlacesSource
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -121,6 +124,13 @@ def configured_sources():
                "NYC Open Data, Small Business Services Certified Business List"),
         Source("quebec-accommodation", quebec_hotels,
                "Ministère du Tourisme du Québec, SIT Québec, CC BY 4.0"),
+        Source("uk-cqc-directory", uk_businesses,
+               "Care Quality Commission, Open Government Licence", refresh_delay=7 * 86400),
+        Source("dine-ontario", regional_businesses,
+               "Government of Ontario, Open Government Licence – Ontario", refresh_delay=7 * 86400),
+        Source("indiana-hospitals", us_indiana_hospitals,
+               "Indiana Geographic Information Office, Hospital Locations 2023 (HIFLD Open)",
+               refresh_delay=7 * 86400),
         Source("openstreetmap", lambda c: osm(c, osm_cities),
                "© OpenStreetMap contributors, ODbL; https://www.openstreetmap.org/copyright"),
         Source("wikidata", lambda c: wikidata(c, CITIES, fetch), "Wikidata structured data, CC0-1.0"),
@@ -155,7 +165,7 @@ def handle_due_sources(db, sources, deliver, dry_run=False):
             print(f"{source.name}: read={len(rows)} eligible={len(leads)} "
                   f"inserted={counts.get('inserted', 0)} updated={counts.get('updated', 0)} "
                   f"invalid={counts.get('invalid', 0)} suppressed={counts.get('suppressed', 0)}", flush=True)
-            cursor = next_cursor
+            cursor = "" if cycle_done else next_cursor
             delay = source.refresh_delay if cycle_done else source.page_delay
             succeeded += 1
         except Exception as error:

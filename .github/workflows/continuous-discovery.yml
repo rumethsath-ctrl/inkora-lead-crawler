@@ -12,7 +12,12 @@ on:
         default: false
   push:
     branches: [main]
-    paths: ['.github/workflows/continuous-discovery.yml']
+    paths:
+      - '.github/workflows/continuous-discovery.yml'
+      - 'continuous/lead_pipeline.py'
+      - 'continuous/uk_source.py'
+      - 'continuous/regional_source.py'
+      - 'continuous/us_health_source.py'
   schedule:
     - cron: '17,47 * * * *'
 permissions:
