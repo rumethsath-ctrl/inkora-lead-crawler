@@ -9,6 +9,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener
 
+from additional_regions_source import additional_region_leads
 from americas_source import americas_leads
 from asia_source import asia_leads
 from australia_source import australia_leads
@@ -41,6 +42,7 @@ REGISTRIES = (
     ("ror", "ror-research-organizations", "Research Organization Registry", ror_leads, 30),
     ("france_education", "fr-education-directory", "France Education Directory", france_leads, 14),
     ("norway_business", "no-brreg-companies", "Norway Brønnøysund Register", norway_leads, 14),
+    ("valencia_tourism", "valencia-tourism", "Spain Valencia Tourism", additional_region_leads, 30),
 )
 
 
@@ -95,7 +97,7 @@ def verify_saved(app, secret):
     opener = build_opener(RejectLeadRedirects())
     endpoint = app + "/api/agency/research-leads"
     headers = {"X-Inkora-Secret": secret}
-    for country in ("", "LK", "AU", "TW", "IT", "NZ", "DE", "MX", "IN", "BR", "ZA", "FR", "NO"):
+    for country in ("", "LK", "AU", "TW", "IT", "NZ", "DE", "MX", "IN", "BR", "ZA", "FR", "NO", "ES"):
         cursor = None
         seen = set()
         sources = set()
