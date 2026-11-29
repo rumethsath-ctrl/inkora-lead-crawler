@@ -26,6 +26,12 @@ concurrency:
   group: continuous-discovery
   cancel-in-progress: false
 jobs:
+  worldwide:
+    if: github.event_name == 'schedule' || github.event_name == 'push'
+    uses: ./.github/workflows/worldwide-discovery.yml
+    secrets:
+      VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
+      WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
   collect:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

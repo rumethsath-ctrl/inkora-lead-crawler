@@ -1,5 +1,11 @@
 name: Worldwide lead research
 on:
+  workflow_call:
+    secrets:
+      VERCEL_APP_URL:
+        required: true
+      WEBHOOK_SECRET:
+        required: true
   workflow_dispatch:
     inputs:
       dry_run:
@@ -9,14 +15,11 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/worldwide-discovery.yml'
       - 'continuous/worldwide.py'
       - 'continuous/*_source.py'
       - 'continuous/extended_regions.*'
       - 'continuous/wikidata_countries.json'
       - 'continuous/test_worldwide.py'
-  schedule:
-    - cron: '12,42 * * * *'
 permissions:
   contents: read
 concurrency:

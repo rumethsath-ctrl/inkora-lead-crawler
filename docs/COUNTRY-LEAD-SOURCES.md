@@ -1,6 +1,6 @@
 # Country-specific business lead sources
 
-The Worldwide Lead Research workflow reads these public sources and imports eligible organization listings with published websites into INKORA Desk. Filter **Country code** to see a market. The crawler keeps a confirmed page cursor per source, retries independently, and retains the publisher and data licence with each record. The GitHub Actions cache contains progress only.
+The Worldwide Lead Research workflow reads these public sources and imports eligible organization listings with published websites into INKORA Desk. Filter **Country code** to see a market. The crawler keeps a confirmed page cursor per source, retries independently, and retains the publisher and data licence with each record. The GitHub Actions cache contains progress only. The established Continuous INKORA discovery schedule calls Worldwide Lead Research twice an hour.
 
 ## Worldwide sources
 
