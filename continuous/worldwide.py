@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener
 
 from overture_source import Area, OverturePlacesSource
@@ -65,6 +65,34 @@ def publish(app, secret, source, rows):
 
 def error_tag(error):
     return f"HTTP {error.code}" if isinstance(error, HTTPError) else type(error).__name__
+
+
+def verify_saved(app, secret):
+    opener = build_opener(RejectLeadRedirects())
+    endpoint = app + "/api/agency/research-leads"
+    headers = {"X-Inkora-Secret": secret}
+    for country in ("", "LK"):
+        cursor = None
+        seen = set()
+        for _ in range(2 if country else 1):
+            query = {"country": country}
+            if cursor:
+                query["before"] = cursor
+            req = Request(endpoint + "?" + urlencode(query), headers=headers)
+            with opener.open(req, timeout=40) as res:
+                data = json.load(res)
+            if data.get("ok") is not True or not isinstance(data.get("leads"), list):
+                raise RuntimeError("INKORA did not return its saved research page")
+            for row in data["leads"]:
+                if not row.get("website") or (country and row.get("country") != country) or row["id"] in seen:
+                    raise RuntimeError("INKORA returned an invalid or duplicate listing")
+                seen.add(row["id"])
+            cursor = data.get("next")
+            if not cursor:
+                break
+        print(f"INKORA readback {country or 'worldwide'}: {len(seen)} saved listings verified", flush=True)
+        if not country and not seen:
+            raise RuntimeError("The research page is still empty")
 
 
 def places(state, source, runs, deliver, persist):
@@ -134,6 +162,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--probe", action="store_true")
+    mode.add_argument("--verify", action="store_true")
     args = parser.parse_args()
     app = os.environ.get("VERCEL_APP_URL", "").strip().rstrip("/")
     secret = os.environ.get("WEBHOOK_SECRET", "").strip()
@@ -141,6 +170,13 @@ def main():
     if not args.dry_run and (url.scheme != "https" or not url.hostname or url.username
                              or url.query or url.fragment or len(secret) < 16):
         parser.error("Configure the INKORA HTTPS app URL and webhook secret")
+    if args.verify:
+        try:
+            verify_saved(app, secret)
+            return 0
+        except Exception as error:
+            print(f"INKORA readback: {error_tag(error)}", flush=True)
+            return 1
     if args.probe:
         body = json.dumps({"source": "research-probe", "leads": []}).encode()
         req = Request(app + "/api/agency/research-leads", data=body, method="POST",
