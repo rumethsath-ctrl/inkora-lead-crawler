@@ -60,6 +60,21 @@ jobs:
           echo "HTTP $code"; head -c 600 answer.json; echo
           test "$code" = "200"
 
+  # GitHub's own timer often skips runs (once in 17 hours overnight), so each run starts the next one itself.
+  # The timer above stays as a restart if this chain ever breaks. Only one run at a time (concurrency group).
+  next:
+    needs: crawl
+    if: needs.crawl.result == 'success' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run lead-crawler.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   # GitHub switches off scheduled workflows in a public repository after 60 days without a commit.
   # This keeps the crawler always on: when the last commit is older than 40 days it adds an empty one.
   keepalive:

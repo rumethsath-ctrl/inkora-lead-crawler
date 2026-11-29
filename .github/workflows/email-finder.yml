@@ -25,9 +25,28 @@ jobs:
         with:
           python-version: "3.12"
       - name: Visit websites and send back published emails
-        run: python -u enrich_sites.py --minutes 23 --workers 24 --batch 300
+        id: find
+        run: |
+          python -u enrich_sites.py --minutes 23 --workers 24 --batch 300 | tee finder.log
+          if grep -q "no websites left" finder.log; then echo "more=no" >> "$GITHUB_OUTPUT"; else echo "more=yes" >> "$GITHUB_OUTPUT"; fi
       - name: Ask the app to check the new addresses
         if: always()
         run: |
           code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=verify")
           echo "HTTP $code"; head -c 600 answer.json; echo
+    outputs:
+      more: ${{ steps.find.outputs.more }}
+
+  # While websites are left, each run starts the next one (GitHub's timer alone often skips runs).
+  next:
+    needs: find
+    if: needs.find.result == 'success' && needs.find.outputs.more == 'yes' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run email-finder.yml --repo "$GITHUB_REPOSITORY" --ref main
