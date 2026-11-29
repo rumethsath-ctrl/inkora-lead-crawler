@@ -1,24 +1,34 @@
 name: Verify INKORA Purelymail
 on:
   workflow_dispatch:
+    inputs:
+      operation:
+        description: Check SMTP and queue, or send the one-time production self-test
+        type: choice
+        default: inspect
+        options:
+          - inspect
+          - send_self_test
   push:
     branches: [main]
     paths: ['.github/workflows/verify-purelymail.yml']
 permissions:
   contents: read
 jobs:
-  authentication:
+  verify:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     env:
       VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
       WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+      PURELYMAIL_OPERATION: ${{ inputs.operation || 'inspect' }}
     steps:
-      - name: Check outgoing SMTP authentication
+      - name: Inspect outgoing SMTP and email queue
         run: |
           python3 - <<'PY'
           import json
           import os
+          from urllib.error import HTTPError
           from urllib.request import HTTPRedirectHandler, Request, build_opener
 
           class RejectRedirects(HTTPRedirectHandler):
@@ -30,11 +40,44 @@ jobs:
           if app not in {'https://inkora-desk.vercel.app', 'https://inkora-receptionist.vercel.app'} or len(secret) < 16:
               raise SystemExit('The verified INKORA production URL and existing webhook secret are required')
           endpoint = app + '/api/agency/purelymail/status'
-          request = Request(endpoint, headers={'X-Inkora-Secret': secret})
-          with build_opener(RejectRedirects()).open(request, timeout=35) as response:
-              status = json.load(response)
+          opener = build_opener(RejectRedirects())
+
+          def query(path='', body=None):
+              headers = {'X-Inkora-Secret': secret, 'Content-Type': 'application/json'}
+              data = None if body is None else json.dumps(body).encode()
+              request = Request(endpoint + path, data=data, headers=headers)
+              try:
+                  with opener.open(request, timeout=35) as response:
+                      return json.load(response)
+              except HTTPError as exc:
+                  allowed = {
+                      'queue_counts_unavailable', 'production_required', 'mailbox_mismatch',
+                      'missing_smtp_configuration', 'test_claim_unavailable', 'test_already_attempted',
+                      'smtp_rejected', 'smtp_acceptance_unconfirmed',
+                  }
+                  try:
+                      reason = json.load(exc).get('error')
+                  except (ValueError, AttributeError):
+                      reason = None
+                  raise SystemExit(f'Request failed with HTTP {exc.code}: {reason if reason in allowed else "unavailable"}')
+
+          status = query()
           fields = ('configured', 'mode', 'email_engine_live', 'smtp_verified', 'check', 'existing_purelymail_pool_accounts')
           print(json.dumps({field: status.get(field) for field in fields}, sort_keys=True))
           if status.get('ok') is not True or status.get('smtp_verified') is not True:
               raise SystemExit('Purelymail SMTP authentication is pending')
+          queue = query('?inspect=queue')
+          fields = (
+              'as_of', 'due_transactional_security_internal', 'due_marketing', 'queued',
+              'awaiting_approval', 'failed', 'sending', 'dry_run', 'sent',
+          )
+          print(json.dumps({field: queue.get(field) for field in fields}, sort_keys=True))
+          if queue.get('ok') is not True or any(type(queue.get(field)) is not int for field in fields[1:]):
+              raise SystemExit('Email queue counts are unavailable')
+          if os.environ['PURELYMAIL_OPERATION'] == 'send_self_test':
+              test = query(body={'action': 'send_self_test'})
+              fields = ('smtp_accepted', 'already_sent', 'delivery_recorded')
+              print(json.dumps({field: test.get(field) for field in fields}, sort_keys=True))
+              if test.get('smtp_accepted') is not True:
+                  raise SystemExit('The Purelymail self-test was not accepted')
           PY
