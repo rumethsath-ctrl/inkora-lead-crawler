@@ -13,6 +13,7 @@ from americas_source import americas_leads
 from asia_source import asia_leads
 from australia_source import australia_leads
 from extended_regions import extended_regions
+from france_source import france_leads
 from germany_source import germany_hospital_leads
 from germanic_source import germanic_leads
 from new_zealand_source import new_zealand_leads
@@ -37,6 +38,7 @@ REGISTRIES = (
     ("mx_denue", "mexico-inegi-denue", "Mexico DENUE", americas_leads, 60),
     ("wikidata", "wikidata-business-websites", "Wikidata", wikidata_leads, 14),
     ("ror", "ror-research-organizations", "Research Organization Registry", ror_leads, 30),
+    ("france_education", "fr-education-directory", "France Education Directory", france_leads, 14),
 )
 
 
@@ -91,7 +93,7 @@ def verify_saved(app, secret):
     opener = build_opener(RejectLeadRedirects())
     endpoint = app + "/api/agency/research-leads"
     headers = {"X-Inkora-Secret": secret}
-    for country in ("", "LK", "AU", "TW", "IT", "NZ", "DE", "MX", "IN", "BR", "ZA"):
+    for country in ("", "LK", "AU", "TW", "IT", "NZ", "DE", "MX", "IN", "BR", "ZA", "FR"):
         cursor = None
         seen = set()
         sources = set()

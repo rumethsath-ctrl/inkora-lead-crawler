@@ -1,0 +1,40 @@
+name: Verify INKORA Purelymail
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-purelymail.yml']
+permissions:
+  contents: read
+jobs:
+  authentication:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
+      WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+    steps:
+      - name: Check outgoing SMTP authentication
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class RejectRedirects(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          app = os.environ['VERCEL_APP_URL'].strip().rstrip('/')
+          secret = os.environ['WEBHOOK_SECRET'].strip()
+          if app not in {'https://inkora-desk.vercel.app', 'https://inkora-receptionist.vercel.app'} or len(secret) < 16:
+              raise SystemExit('The verified INKORA production URL and existing webhook secret are required')
+          endpoint = app + '/api/agency/purelymail/status'
+          request = Request(endpoint, headers={'X-Inkora-Secret': secret})
+          with build_opener(RejectRedirects()).open(request, timeout=35) as response:
+              status = json.load(response)
+          fields = ('configured', 'mode', 'email_engine_live', 'smtp_verified', 'check', 'existing_purelymail_pool_accounts')
+          print(json.dumps({field: status.get(field) for field in fields}, sort_keys=True))
+          if status.get('ok') is not True or status.get('smtp_verified') is not True:
+              raise SystemExit('Purelymail SMTP authentication is pending')
+          PY
