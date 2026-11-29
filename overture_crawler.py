@@ -1,0 +1,146 @@
+"""Overture Maps lead finder: businesses from the Overture Maps Foundation's open "places" data (Meta, Microsoft,
+Amazon and others; CDLA-Permissive-2.0), which holds many businesses that OpenStreetMap does not. It reads the public
+GeoParquet files directly with DuckDB (no account, no key), keeps businesses of our industries that have a website,
+and sends them to the app, which keeps one row per website or email (so anything the OSM crawler already found is a
+duplicate and is merged, not added twice). The website email finder then looks for each one's published email.
+
+Usage:  python overture_crawler.py --cities 12 --minutes 22
+Environment: WEBHOOK_SECRET (required), VERCEL_APP_URL (optional), OVERTURE_RELEASE (optional, e.g. 2026-11-19.0).
+Licence: All rights reserved (see LICENSE). Not for use outside Inkora Desk without written permission.
+Data: Overture Maps places, CDLA-Permissive-2.0 (https://docs.overturemaps.org/attribution).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from urllib.parse import urlparse
+
+import duckdb
+
+from oss_crawler import APP_DEFAULT, CITIES, log, send
+
+# Overture category names contain these words (checked against categories.primary and alternates)
+INDUSTRY_WORDS = {
+    "dental": ["dentist", "dental", "orthodont"],
+    "salon": ["hair_salon", "beauty_salon", "nail_salon", "barber"],
+    "veterinary": ["veterinar", "animal_hospital"],
+    "law": ["lawyer", "law_firm", "attorney", "legal_services"],
+    "medical": ["doctor", "medical_center", "family_practice", "clinic", "pediatric", "dermatolog"],
+    "medspa": ["med_spa", "medical_spa", "aesthetic"],
+    "physio": ["physical_therap", "chiropract", "physiotherap"],
+    "plumber": ["plumb"],
+    "hvac": ["hvac", "heating", "air_conditioning"],
+    "roofing": ["roof"],
+    "electrician": ["electrician", "electrical_"],
+    "auto": ["auto_repair", "automotive_repair", "car_repair", "auto_body", "tire"],
+    "realestate": ["real_estate"],
+    "accounting": ["accountant", "accounting", "bookkeep", "tax_"],
+    "hotel": ["hotel", "motel", "bed_and_breakfast", "inn"],
+    "spa": ["day_spa", "spas", "massage"],
+}
+BUCKET = "s3://overturemaps-us-west-2/release"
+
+
+def latest_release() -> str:
+    pinned = (os.getenv("OVERTURE_RELEASE") or "").strip()
+    if pinned:
+        return pinned
+    out = subprocess.run(["aws", "s3", "ls", BUCKET + "/", "--no-sign-request"], capture_output=True, text=True, timeout=60)
+    releases = sorted(re.findall(r"PRE (\d{4}-\d{2}-\d{2}\.\d+)/", out.stdout))
+    if not releases:
+        raise RuntimeError("could not list Overture releases: " + (out.stderr or out.stdout)[:300])
+    return releases[-1]
+
+
+def industry_of(cat: str, alts: list[str]) -> str | None:
+    words = " ".join([cat or ""] + [a or "" for a in (alts or [])]).lower()
+    for ind, keys in INDUSTRY_WORDS.items():
+        if any(k in words for k in keys):
+            return ind
+    return None
+
+
+def domain_of(url: str) -> str:
+    host = (urlparse(url if "://" in url else "https://" + url).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--cities", type=int, default=12, help="cities per run (a new set every run)")
+    ap.add_argument("--minutes", type=float, default=22, help="stop starting new cities after this many minutes")
+    ap.add_argument("--offset", type=int, default=-1)
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+    secret = (os.getenv("WEBHOOK_SECRET") or "").strip()
+    app = (os.getenv("VERCEL_APP_URL") or APP_DEFAULT).strip()
+    if not secret and not args.dry_run:
+        log("WEBHOOK_SECRET is missing")
+        return 1
+
+    release = latest_release()
+    src = f"{BUCKET}/{release}/theme=places/type=place/*"
+    log(f"Overture release {release}")
+    con = duckdb.connect()
+    con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2'; SET threads=8;")
+
+    everything = [(cc, name) for cc in CITIES for name in CITIES[cc]]
+    offset = args.offset if args.offset >= 0 else int(time.time() // 1800) * args.cities
+    picked = [everything[(offset + i) % len(everything)] for i in range(min(args.cities, len(everything)))]
+    started, sent_total = time.time(), {"received": 0, "inserted": 0, "updated": 0}
+    likes = sorted({k for keys in INDUSTRY_WORDS.values() for k in keys})
+    cat_filter = " OR ".join(f"lower(categories.primary) LIKE '%{k}%'" for k in likes)
+
+    for cc, city in picked:
+        if (time.time() - started) / 60 > args.minutes:
+            log(f"time budget of {args.minutes} minutes reached")
+            break
+        south, west, north, east, region, tz = CITIES[cc][city]
+        t0 = time.time()
+        try:
+            rows = con.execute(f"""
+              SELECT names.primary AS name, categories.primary AS cat, categories.alternate AS alts,
+                     websites[1] AS website, phones[1] AS phone, addresses[1].locality AS locality, addresses[1].country AS country
+                FROM read_parquet('{src}', hive_partitioning=1)
+               WHERE bbox.xmin BETWEEN {west} AND {east} AND bbox.ymin BETWEEN {south} AND {north}
+                 AND websites IS NOT NULL AND len(websites) > 0 AND confidence >= 0.5
+                 AND ({cat_filter})
+            """).fetchall()
+        except Exception as err:
+            log(f"{city}: query failed: {str(err)[:200]}")
+            continue
+        leads, seen = [], set()
+        for name, cat, alts, website, phone, locality, country in rows:
+            ind = industry_of(cat, alts or [])
+            dom = domain_of(website or "")
+            if not ind or not dom or dom in seen or "." not in dom:
+                continue
+            if re.search(r"(facebook|instagram|yelp|google|linktr\.ee|wix\.com/|square\.site|business\.site)", dom):
+                continue                                   # a social or listing page is not the business's own site
+            seen.add(dom)
+            leads.append({"business_name": (name or "")[:200], "website": website if "://" in website else "https://" + website,
+                          "phone": phone, "country": (country or cc).upper(), "region": region, "city": locality or city,
+                          "timezone": tz, "industry": ind, "score": 35, "signals": {"source": "overture_maps"},
+                          "source_ref": "overture:" + dom})
+        took = time.time() - t0
+        if args.dry_run or not leads:
+            log(f"{city} ({cc}): {len(rows)} places, {len(leads)} with their own website ({took:.0f}s)")
+            continue
+        try:
+            got = send(app, secret, f"overture-{release}-{cc}-{city}", leads, source="overture_maps")
+            for k in sent_total:
+                sent_total[k] += int(got.get(k) or 0)
+            log(f"{city} ({cc}): {len(leads)} businesses sent ({took:.0f}s): {json.dumps(got)}")
+        except Exception as err:
+            log(f"{city}: could not send: {str(err)[:200]}")
+    log(f"done: {json.dumps(sent_total)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

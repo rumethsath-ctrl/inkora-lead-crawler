@@ -354,14 +354,14 @@ class RejectLeadRedirects(HTTPRedirectHandler):
         return None
 
 
-def send(app: str, secret: str, batch: str, leads: list[dict]) -> dict:
+def send(app: str, secret: str, batch: str, leads: list[dict], source: str = "oss_crawler") -> dict:
     keep = ("business_name", "website", "email", "email_status", "country", "region", "city", "timezone", "industry", "phone", "score", "signals", "source_ref")
     rows = [{k: lead[k] for k in keep if lead.get(k) not in (None, "")} for lead in leads]
     total = {"received": 0, "inserted": 0, "updated": 0, "outside_markets": 0, "invalid": 0, "suppressed": 0}
     opener = build_opener(RejectLeadRedirects())
     for i in range(0, len(rows), 500):
         page = rows[i:i + 500]
-        body = json.dumps({"source": "oss_crawler", "crawl_batch": batch, "leads": page}).encode()
+        body = json.dumps({"source": source, "crawl_batch": batch, "leads": page}).encode()
         req = Request(app.rstrip("/") + "/api/agency/leads", data=body, method="POST", headers={"X-Inkora-Secret": secret, "Content-Type": "application/json", "User-Agent": UA})
         with opener.open(req, timeout=60) as res:
             answer = json.loads(res.read().decode() or "{}")
