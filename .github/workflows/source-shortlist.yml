@@ -1,0 +1,29 @@
+# File: .github/workflows/source-shortlist.yml
+# Prints the legally usable, de-duplicated shortlist of the GitHub lead-source catalogue (run by hand).
+name: Source shortlist
+on:
+  workflow_dispatch:
+    inputs:
+      per_kind:
+        description: "Tools to list per group"
+        default: "12"
+permissions:
+  contents: read
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ask the app for the shortlist
+        env:
+          VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
+          WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+        run: |
+          curl -sS --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/agency/sources?per_kind=${{ github.event.inputs.per_kind || '12' }}" -o out.json
+          python3 -c "
+          import json; d=json.load(open('out.json'))
+          if not d.get('ok'): print('ERROR', d); raise SystemExit(1)
+          print('catalogue', d['catalogue'], '| legal', d['legal'], '| after merging copies', d['after_merging_copies'])
+          print(json.dumps(d['by_kind'], indent=1))
+          for t in d['top']: print('|'.join([t['kind'][:28], str(t['name'])[:40], str(t['stars']), str(t['license'])[:14], str(t['url']), str(t['about'])[:110]]))
+          "
