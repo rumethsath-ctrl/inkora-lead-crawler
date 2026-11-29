@@ -21,7 +21,7 @@ jobs:
     env:
       VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
       WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
-      PURELYMAIL_OPERATION: ${{ inputs.operation || (github.event_name == 'push' && github.event.head_commit.message == 'Run the authorized one-time INKORA Purelymail delivery test' && 'send_self_test') || 'inspect' }}
+      PURELYMAIL_OPERATION: ${{ inputs.operation || 'inspect' }}
     steps:
       - name: Inspect outgoing SMTP and email queue
         run: |
