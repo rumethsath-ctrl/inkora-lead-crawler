@@ -24,3 +24,9 @@ Each source returns what its published dataset contains. Some remote territories
 | `MX` | INEGI DENUE establishment directory, May 2026 CSV release. Target sectors include healthcare, hotels, real estate, legal services, HVAC and beauty salons | [mxcensus](https://github.com/CentroFuturoCiudades/mxcensus), reference for the bulk file layout | [INEGI DENUE](https://www.inegi.org.mx/app/mapa/denue/) · [INEGI terms of use](https://www.inegi.org.mx/inegi/terminos.html) |
 
 INKORA selects and normalizes the published fields under each provider's data terms. Each GitHub project's software licence governs that project's own code. The integration calls the published datasets and APIs directly.
+
+## GitHub repository inventory
+
+On 29 November 2026, GitHub reported 10,764 public, non-archived repositories for `"lead generation" in:name,description,topics`. Two bounded scans across nine discovery themes returned 1,504 distinct repository IDs after deduplication. Of those, 78 new names met the existing catalogue's licence and lead-research relevance checks and were added as review entries. The Desk catalogue has 40,682 entries in this release.
+
+Repeat the [inventory script](../tools/github_repository_catalog.py) with narrower creation-date ranges and up to ten pages per search. GitHub limits each search to 1,000 retrievable results, and repository searches can overlap. [GitHub Search API](https://docs.github.com/en/rest/search/search#about-search).

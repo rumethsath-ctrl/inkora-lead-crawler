@@ -39,7 +39,7 @@ jobs:
           with opener.open(endpoint, timeout=30) as response:
               counts = json.load(response)
           expected = counts.get("catalog_expected", 0)
-          if expected < 40604:
+          if expected < 40682:
               raise SystemExit("The supplemental catalogue deployment is not ready")
           if counts.get("catalog_in_registry", 0) < expected:
               body = b'{"action":"sync"}'
