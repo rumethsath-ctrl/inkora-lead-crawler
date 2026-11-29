@@ -4,9 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from extended_regions import extended_regions
-from overture_source import Area, region_files
+from overture_source import Area, OverturePlacesSource, normalize, region_files
 from world_regions import _overlaps
-from worldwide import areas, places, registry_pages
+from worldwide import areas, places, publish, registry_pages, sharded_source
 
 
 class WorldwideTests(unittest.TestCase):
@@ -63,6 +63,48 @@ class WorldwideTests(unittest.TestCase):
         self.assertEqual(state["existing"]["cursor"], "first")
         self.assertGreater(state["existing"]["due"], 0)
         self.assertEqual(state["australia"], {"cursor": "second", "due": 0})
+
+    def test_multiple_collectors_share_no_areas_and_keep_previous_cursors(self):
+        regions = areas()[:10]
+        full = OverturePlacesSource(areas=regions)
+        previous = {"queue": full.queue_id, "next": 8, "done": [0, 7],
+                    "positions": {"1": "first", "4": "second"}, "due": 0}
+        covered = []
+        for shard in range(4):
+            state = {"places": previous}
+            worker = sharded_source(state, "places", regions, shard, 4)
+            covered.extend(worker.areas)
+            self.assertEqual(state["places"]["queue"], worker.queue_id)
+            if shard == 0:
+                self.assertEqual(state["places"]["next"], 2)
+                self.assertEqual(state["places"]["positions"], {"1": "second"})
+                self.assertEqual(state["places"]["done"], [0])
+            if shard == 1:
+                self.assertEqual(state["places"]["positions"], {"0": "first"})
+            if shard == 3:
+                self.assertEqual(state["places"]["done"], [1])
+        self.assertCountEqual(covered, regions)
+        self.assertEqual(previous["positions"], {"1": "first", "4": "second"})
+
+    def test_acknowledged_inserts_are_never_inferred_from_saved_total(self):
+        rows = [{"website": "https://example.org"}]
+        responses = (
+            ({"ok": True, "received": 1, "saved": 1, "inserted": 0, "updated": 1}, (0, 1)),
+            ({"ok": True, "received": 1, "saved": 1}, (None, None)),
+        )
+        for response, expected in responses:
+            with patch("worldwide.build_opener"), patch("worldwide.json.load", return_value=response):
+                counts = publish("https://example.org", "local-fixture", "testing", rows)
+                self.assertEqual((counts["inserted"], counts["updated"]), expected)
+
+    def test_new_sector_labels_do_not_fall_back_to_broader_industries(self):
+        record = (
+            "5e6a85d8-8f57-4e55-a853-74d4a4725250", "Sample optometry", "outpatient_care_facility",
+            {"primary": "optometry", "hierarchy": ["outpatient_care_facility", "optometry"]},
+            {}, ["https://optometry.example.org"], [], "", [{"provider": "foursquare"}],
+        )
+        result = normalize(record, areas()[0], "2026-11-18.0")
+        self.assertEqual(result["industry"], "Optometry")
 
 
 if __name__ == "__main__":

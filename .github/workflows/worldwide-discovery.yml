@@ -1,11 +1,7 @@
 name: Worldwide lead research
 on:
-  workflow_call:
-    secrets:
-      VERCEL_APP_URL:
-        required: true
-      WEBHOOK_SECRET:
-        required: true
+  schedule:
+    - cron: '13,43 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -15,7 +11,9 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/workflows/worldwide-discovery.yml'
       - 'continuous/worldwide.py'
+      - 'continuous/overture_source.py'
       - 'continuous/*_source.py'
       - 'continuous/extended_regions.*'
       - 'continuous/wikidata_countries.json'
@@ -30,6 +28,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     env:
       VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
       WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
@@ -46,29 +48,31 @@ jobs:
         run: python -m unittest discover -s continuous -p 'test_worldwide.py'
       - name: Check authenticated INKORA research storage
         if: inputs.dry_run != true
-        id: storage
-        continue-on-error: true
         run: python -u continuous/worldwide.py --probe --state .inkora-research-state/progress.json
       - name: Restore geography and registry positions
-        if: steps.storage.outcome == 'success'
+        if: inputs.dry_run != true
         uses: actions/cache/restore@v4
         with:
           path: .inkora-research-state/progress.json
-          key: research-cursors-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: research-cursors-v1-
+          key: research-cursors-v2-4-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            research-cursors-v2-4-${{ matrix.shard }}-
+            research-cursors-v1-
       - name: Collect business research
-        if: steps.storage.outcome == 'success'
+        if: inputs.dry_run != true
         id: collect
-        run: python -u continuous/worldwide.py --state .inkora-research-state/progress.json
+        run: >
+          python -u continuous/worldwide.py --state .inkora-research-state/progress.json
+          --shard ${{ matrix.shard }} --shards 4 --areas 6 --extended-areas 8 --industry-areas 2
       - name: Preserve completed positions
         if: always() && (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') && hashFiles('.inkora-research-state/progress.json') != ''
         uses: actions/cache/save@v4
         with:
           path: .inkora-research-state/progress.json
-          key: research-cursors-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: research-cursors-v2-4-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Verify saved leads via the Desk API
-        if: steps.collect.outcome == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: matrix.shard == 0 && steps.collect.outcome == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         run: python -u continuous/worldwide.py --verify --state .inkora-research-state/progress.json
       - name: Count public business data without importing
-        if: inputs.dry_run == true || steps.storage.outcome == 'failure'
+        if: matrix.shard == 0 && inputs.dry_run == true
         run: python -u continuous/worldwide.py --dry-run --state .inkora-research-state/unused.json

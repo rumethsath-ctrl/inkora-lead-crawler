@@ -84,6 +84,21 @@ jobs:
           gh workflow run lead-crawler.yml --repo "$GITHUB_REPOSITORY" --ref main
           # new leads with only a website: look for their email straight away (one finder at a time)
           gh workflow run email-finder.yml --repo "$GITHUB_REPOSITORY" --ref main
+      - name: Resume worldwide discovery if its schedule was missed
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          recent=$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          active=$(date -u -d '50 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow worldwide-discovery.yml --branch main --limit 12 --json status,createdAt)
+          if jq -e --arg recent "$recent" --arg active "$active" \
+            'any(.[]; .createdAt >= $recent or (.status != "completed" and .createdAt >= $active))' <<<"$runs" >/dev/null; then
+            echo "Worldwide discovery already ran or is active."
+          else
+            gh workflow run worldwide-discovery.yml --repo "$GITHUB_REPOSITORY" --ref main
+          fi
 
   # GitHub switches off scheduled workflows in a public repository after 60 days without a commit.
   # This keeps the crawler always on: when the last commit is older than 40 days it adds an empty one.

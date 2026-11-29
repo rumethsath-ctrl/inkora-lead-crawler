@@ -19,7 +19,7 @@ from germany_source import germany_hospital_leads
 from germanic_source import germanic_leads
 from new_zealand_source import new_zealand_leads
 from norway_source import norway_leads
-from overture_source import Area, OverturePlacesSource
+from overture_source import ADDITIONAL_INDUSTRY_CATEGORIES, Area, OverturePlacesSource
 from ror_source import ror_leads
 from wikidata_source import wikidata_leads
 from world_regions import world_regions
@@ -71,9 +71,7 @@ def checkpoint(state, path):
 
 def publish(app, secret, source, rows):
     rows = [{key: row[key] for key in LEAD_FIELDS if row.get(key)} for row in rows if row.get("website")]
-    if not rows:
-        return {"received": 0, "saved": 0}
-    counts = {"received": 0, "saved": 0}
+    counts = {"received": 0, "saved": 0, "inserted": 0, "updated": 0}
     opener = build_opener(RejectLeadRedirects())
     for start in range(0, len(rows), 250):
         part = rows[start:start + 250]
@@ -84,13 +82,61 @@ def publish(app, secret, source, rows):
             result = json.load(res)
         if not isinstance(result, dict) or result.get("ok") is not True or result.get("received") != len(part):
             raise RuntimeError("INKORA research intake did not acknowledge the batch")
+        saved = result.get("saved")
+        inserted = result.get("inserted")
+        updated = result.get("updated")
+        if type(saved) is not int or not 0 <= saved <= len(part):
+            raise RuntimeError("INKORA research intake returned an invalid saved count")
+        if inserted is not None or updated is not None:
+            if (type(inserted) is not int or type(updated) is not int
+                    or inserted < 0 or updated < 0 or inserted + updated != saved):
+                raise RuntimeError("INKORA research intake returned inconsistent delivery counts")
         counts["received"] += len(part)
-        counts["saved"] += int(result["saved"])
+        counts["saved"] += saved
+        for key, count in (("inserted", inserted), ("updated", updated)):
+            counts[key] = None if counts[key] is None or count is None else counts[key] + count
     return counts
 
 
 def error_tag(error):
     return f"HTTP {error.code}" if isinstance(error, HTTPError) else type(error).__name__
+
+
+def delivery_summary(counts):
+    new = counts.get("inserted")
+    updated = counts.get("updated")
+    return (f"saved={counts['saved']} new={new if new is not None else 'unknown'}"
+            f" updated={updated if updated is not None else 'unknown'}")
+
+
+def sharded_source(state, key, regions, shard, shard_count, **options):
+    regions = tuple(regions)
+    region_slice = regions[shard::shard_count]
+    source = OverturePlacesSource(areas=region_slice, **options)
+    legacy = state.get(key, {})
+    if shard_count == 1 or not legacy or legacy.get("queue") == source.queue_id:
+        return source
+    previous = OverturePlacesSource(areas=regions, **options)
+    if legacy.get("queue") != previous.queue_id:
+        return source
+
+    def belongs(index):
+        return 0 <= index < len(regions) and index % shard_count == shard
+
+    local_done = sorted(index // shard_count for index in legacy.get("done", []) if belongs(index))
+    local_next = (legacy.get("next", 0) + shard_count - 1 - shard) // shard_count % len(region_slice)
+    local_positions = {
+        str(int(index) // shard_count): cursor
+        for index, cursor in legacy.get("positions", {}).items() if belongs(int(index))
+    }
+    state[key] = {
+        "queue": source.queue_id,
+        "next": local_next,
+        "positions": local_positions,
+        "done": local_done,
+        "due": legacy.get("due", 0) if len(local_done) == len(region_slice) else 0,
+    }
+    return source
 
 
 def verify_saved(app, secret):
@@ -155,7 +201,7 @@ def places(state, source, runs, deliver, persist, key="places", label="Overture"
                 world["positions"].pop(str(idx), None)
                 done.add(idx)
                 world["done"] = sorted(done)
-            print(f"{label} {area.country}: checked={len(rows)} saved={counts['saved']}", flush=True)
+            print(f"{label} {area.country}: checked={len(rows)} {delivery_summary(counts)}", flush=True)
             succeeded += 1
         except Exception as error:
             print(f"{label} {area.country}: {error_tag(error)}; region remains queued", flush=True)
@@ -181,7 +227,7 @@ def registry_pages(state, deliver, persist):
             counts = deliver(source, rows)
             job.update(cursor="" if done else cursor,
                        due=time.time() + refresh_days * 86400 if done else 0)
-            print(f"{label}: checked={len(rows)} saved={counts['saved']}", flush=True)
+            print(f"{label}: checked={len(rows)} {delivery_summary(counts)}", flush=True)
             succeeded += 1
         except Exception as error:
             print(f"{label}: {error_tag(error)}; registry page remains queued", flush=True)
@@ -193,13 +239,18 @@ def registry_pages(state, deliver, persist):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path)
-    parser.add_argument("--areas", type=int, choices=range(1, 7), default=4)
-    parser.add_argument("--extended-areas", type=int, choices=range(0, 5), default=2)
+    parser.add_argument("--areas", type=int, choices=range(1, 9), default=4)
+    parser.add_argument("--extended-areas", type=int, choices=range(0, 13), default=2)
+    parser.add_argument("--industry-areas", type=int, choices=range(0, 5), default=0)
+    parser.add_argument("--shard", type=int, choices=range(8), default=0)
+    parser.add_argument("--shards", type=int, choices=range(1, 9), default=1)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--probe", action="store_true")
     mode.add_argument("--verify", action="store_true")
     args = parser.parse_args()
+    if args.shard >= args.shards:
+        parser.error("--shard must be less than --shards")
     app = os.environ.get("VERCEL_APP_URL", "").strip().rstrip("/")
     secret = os.environ.get("WEBHOOK_SECRET", "").strip()
     url = urlsplit(app)
@@ -227,25 +278,45 @@ def main():
         except Exception as error:
             print(f"INKORA research storage readiness: {error_tag(error)}", flush=True)
         return 1
-    source = OverturePlacesSource(areas=areas(), page_size=100, timeout=75, use_index=True)
-    extra_source = OverturePlacesSource(areas=[Area(*region) for region in extended_regions()],
-                                        page_size=100, timeout=50, use_index=True)
     state = {} if args.dry_run else resume(args.state)
+    source = sharded_source(state, "places", areas(), args.shard, args.shards,
+                            page_size=100, timeout=65, use_index=True)
+    extra_areas = tuple(Area(*region) for region in extended_regions())
+    extra_source = sharded_source(state, "expanded_places", extra_areas,
+                                  args.shard, args.shards, page_size=100, timeout=50, use_index=True)
+    totals = {"received": 0, "saved": 0, "inserted": 0, "updated": 0}
 
     def deliver(name, rows):
-        return {"saved": 0} if args.dry_run else publish(app, secret, name, rows)
+        if args.dry_run:
+            return {"saved": 0, "inserted": 0, "updated": 0}
+        counts = publish(app, secret, name, rows)
+        for key, value in counts.items():
+            totals[key] = None if totals[key] is None or value is None else totals[key] + value
+        return counts
 
     def persist(current):
         if not args.dry_run:
             checkpoint(current, args.state)
 
-    print(f"World queue: {len(source.areas)} areas across {len({item.country for item in source.areas})} markets", flush=True)
+    print(f"World queue: shard {args.shard + 1}/{args.shards}, {len(source.areas)} areas across "
+          f"{len({item.country for item in source.areas})} markets", flush=True)
     print(f"Expanded queue: {len(extra_source.areas)} additional city areas across "
           f"{len({item.country for item in extra_source.areas})} markets", flush=True)
-    results = [registry_pages(state, deliver, persist), places(state, source, args.areas, deliver, persist)]
+    results = []
+    if args.shard == 0:
+        results.append(registry_pages(state, deliver, persist))
+    results.append(places(state, source, args.areas, deliver, persist))
     if args.extended_areas:
         results.append(places(state, extra_source, args.extended_areas, deliver, persist,
                               key="expanded_places", label="Overture extended"))
+    if args.industry_areas:
+        categories = [category for labels in ADDITIONAL_INDUSTRY_CATEGORIES.values() for category in labels]
+        industry_source = sharded_source(state, "industry_places", extra_areas,
+                                         args.shard, args.shards, categories=categories,
+                                         page_size=100, timeout=50, use_index=True)
+        results.append(places(state, industry_source, args.industry_areas, deliver, persist,
+                              key="industry_places", label="Overture additional industries"))
+    print(f"Collector totals: received={totals['received']} {delivery_summary(totals)}", flush=True)
     return int(any(attempted for attempted, _ in results) and not any(succeeded for _, succeeded in results))
 
 

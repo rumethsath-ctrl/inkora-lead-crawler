@@ -40,6 +40,36 @@ INDUSTRY_CATEGORIES = {
     "HVAC & Plumbing": ("hvac_service", "plumbing"),
     "Beauty Salons": ("beauty_salon", "hair_salon", "nail_salon", "barber_shop"),
 }
+ADDITIONAL_INDUSTRY_CATEGORIES = {
+    "Restaurants & Cafés": ("restaurant", "cafe", "coffee_shop"),
+    "Auto Repair": ("automotive_repair", "auto_body_shop", "oil_change_station", "tire_shop"),
+    "Car Dealers & Rental": ("auto_dealer", "car_rental_service"),
+    "Accounting": ("accountant",),
+    "Insurance": ("insurance_agency",),
+    "Education": ("school", "college_university", "vocational_and_technical_school", "tutoring_service"),
+    "Childcare": ("child_care_and_day_care",),
+    "Home Services": ("electrician", "roofing", "cleaning_service", "pest_control_service",
+                      "contractor", "landscaping", "key_and_locksmith"),
+    "Fitness": ("gym", "fitness_studio"),
+    "Barbers": ("barber",),
+    "Event Venues": ("event_venue",),
+    "Funeral Homes": ("funeral_service",),
+    "Pharmacies": ("pharmacy",),
+    "Logistics": ("courier_and_delivery_service",),
+    "Veterinary": ("veterinary_care",),
+    "Physiotherapy & Chiropractic": ("physical_therapy", "chiropractic"),
+    "Optometry": ("optometry",),
+    "Financial Advisers": ("financial_advising",),
+    "Business Consulting": ("business_consulting",),
+    "Property Management": ("property_management",),
+    "Travel": ("travel_agent", "tour_operator"),
+    "Wellness": ("spa", "massage_therapy"),
+}
+INDUSTRY_BY_CATEGORY = {
+    category: industry
+    for industry, categories in (INDUSTRY_CATEGORIES | ADDITIONAL_INDUSTRY_CATEGORIES).items()
+    for category in categories
+}
 BLOCKED_WEBSITES = {
     "facebook.com", "fb.com", "instagram.com", "linkedin.com", "yelp.com",
     "maps.app.goo.gl", "goo.gl", "foursquare.com", "yellowpages.com", "tripadvisor.com",
@@ -209,10 +239,11 @@ def normalize(record, area, release):
     if not name or not website or not origins or not PLACE_ID.fullmatch(identifier):
         return None
     taxonomy = taxonomy or {}
-    labels = {
-        basic, taxonomy.get("primary"), *(taxonomy.get("hierarchy") or ()), *(taxonomy.get("alternates") or ())
-    }
-    industry = next((name for name, keys in INDUSTRY_CATEGORIES.items() if labels.intersection(keys)), basic)
+    labels = (
+        taxonomy.get("primary"), *reversed(taxonomy.get("hierarchy") or ()),
+        basic, *(taxonomy.get("alternates") or ()),
+    )
+    industry = next((INDUSTRY_BY_CATEGORY[label] for label in labels if label in INDUSTRY_BY_CATEGORY), basic)
     address = address or {}
     data_licenses = {license_id: LICENSE_URLS[license_id] for license_id in sorted(set(origins.values()))}
     signals = {
