@@ -25,7 +25,7 @@ from urllib.request import Request, urlopen
 from oss_crawler import APP_DEFAULT, CONTACT_LINK, EMAIL_RE, UA, fetch, log, pick_email
 from site_structured_contacts import find_structured_contact
 
-PAGES = ("/contact", "/contact-us", "/about", "/about-us")
+PAGES = ("/contact", "/contact-us", "/about", "/about-us", "/team", "/our-team", "/staff", "/meet-the-team")
 CF_EMAIL = re.compile(r'data-cfemail="([0-9a-fA-F]{6,200})"')
 LD_EMAIL = re.compile(r'"email"\s*:\s*"(?:mailto:)?([^"\s]{3,120})"', re.I)
 MAILTO = re.compile(r'mailto:([^"\'?\s>]{3,120})', re.I)
@@ -82,7 +82,7 @@ def check(site: dict, pause: float) -> dict:
         targets += [urljoin(website, p) for p in PAGES]
         seen = set()
         for url in targets:
-            if url in seen or len(seen) >= 3:
+            if url in seen or len(seen) >= 4:
                 continue
             seen.add(url)
             try:
