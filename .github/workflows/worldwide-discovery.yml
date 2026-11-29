@@ -8,7 +8,11 @@ on:
         default: false
   push:
     branches: [main]
-    paths: ['.github/workflows/worldwide-discovery.yml', 'continuous/worldwide.py']
+    paths:
+      - '.github/workflows/worldwide-discovery.yml'
+      - 'continuous/worldwide.py'
+      - 'continuous/*_source.py'
+      - 'continuous/test_worldwide.py'
   schedule:
     - cron: '12,42 * * * *'
 permissions:
@@ -40,7 +44,7 @@ jobs:
         id: storage
         continue-on-error: true
         run: python -u continuous/worldwide.py --probe --state .inkora-research-state/progress.json
-      - name: Restore geography and procurement positions
+      - name: Restore geography and registry positions
         if: steps.storage.outcome == 'success'
         uses: actions/cache/restore@v4
         with:

@@ -9,6 +9,9 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener
 
+from asia_source import asia_leads
+from australia_source import australia_leads
+from germanic_source import germanic_leads
 from overture_source import Area, OverturePlacesSource
 from world_regions import world_regions
 from official_world_source import ted_award_winners
@@ -18,6 +21,12 @@ from oss_crawler import ALLOWED, RejectLeadRedirects
 
 PRIORITY = ("LK", "IN", "SG", "DE", "ZA", "JP", "FR", "NL", "NZ", "BR")
 LEAD_FIELDS = ("business_name", "country", "city", "region", "industry", "website", "phone", "source_ref", "signals")
+REGISTRIES = (
+    ("ted", "ted-procurement", "TED awards", ted_award_winners, 1),
+    ("acnc", "australia-acnc", "Australia ACNC", australia_leads, 7),
+    ("taiwan", "taiwan-tourism", "Taiwan Tourism", asia_leads, 14),
+    ("south_tyrol", "south-tyrol-lts", "Italy South Tyrol", germanic_leads, 14),
+)
 
 
 def areas():
@@ -137,22 +146,27 @@ def places(state, source, runs, deliver, persist):
     return attempted, succeeded
 
 
-def procurement(state, deliver, persist):
-    job = state.setdefault("ted", {"cursor": "", "due": 0})
-    if job["due"] > time.time():
-        return 0, 0
-    try:
-        rows, cursor, done = ted_award_winners(job["cursor"])
-        counts = deliver("ted-procurement", rows)
-        job.update(cursor="" if done else cursor, due=time.time() + (86400 if done else 0))
-        print(f"TED awards: checked={len(rows)} saved={counts['saved']}", flush=True)
+def registry_pages(state, deliver, persist):
+    attempted = succeeded = 0
+    for key, source, label, fetch, refresh_days in REGISTRIES:
+        job = state.setdefault(key, {"cursor": "", "due": 0})
+        if job["due"] > time.time():
+            continue
+        attempted += 1
+        try:
+            rows, cursor, done = fetch(job["cursor"])
+            if not done and (not cursor or cursor == job["cursor"]):
+                raise RuntimeError("Registry cursor did not advance")
+            counts = deliver(source, rows)
+            job.update(cursor="" if done else cursor,
+                       due=time.time() + refresh_days * 86400 if done else 0)
+            print(f"{label}: checked={len(rows)} saved={counts['saved']}", flush=True)
+            succeeded += 1
+        except Exception as error:
+            print(f"{label}: {error_tag(error)}; registry page remains queued", flush=True)
+            job["due"] = time.time() + 600
         persist(state)
-        return 1, 1
-    except Exception as error:
-        print(f"TED awards: {error_tag(error)}; procurement page remains queued", flush=True)
-        job["due"] = time.time() + 600
-        persist(state)
-        return 1, 0
+    return attempted, succeeded
 
 
 def main():
@@ -202,7 +216,7 @@ def main():
             checkpoint(current, args.state)
 
     print(f"World queue: {len(source.areas)} areas across {len({item.country for item in source.areas})} markets", flush=True)
-    first = procurement(state, deliver, persist)
+    first = registry_pages(state, deliver, persist)
     second = places(state, source, args.areas, deliver, persist)
     return int(first[0] + second[0] > 0 and first[1] + second[1] == 0)
 

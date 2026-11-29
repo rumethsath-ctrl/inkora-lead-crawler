@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from overture_source import Area, region_files
-from worldwide import areas, places
+from worldwide import areas, places, registry_pages
 
 
 class WorldwideTests(unittest.TestCase):
@@ -37,6 +37,19 @@ class WorldwideTests(unittest.TestCase):
         self.assertEqual(places(state, source, 2, deliver, Mock()), (2, 1))
         self.assertEqual(state["places"]["positions"], {})
         self.assertEqual(state["places"]["done"], [1])
+
+    def test_registry_feed_failure_does_not_advance_its_cursor_or_block_another_feed(self):
+        state = {"existing": {"cursor": "first", "due": 0}}
+        providers = (
+            ("existing", "failed-source", "Existing", Mock(return_value=([{"country": "FR"}], "next", False)), 1),
+            ("australia", "working-source", "Australia", Mock(return_value=([{"country": "AU"}], "second", False)), 7),
+        )
+        deliver = Mock(side_effect=[RuntimeError("unacknowledged"), {"saved": 1}])
+        with patch("worldwide.REGISTRIES", providers):
+            self.assertEqual(registry_pages(state, deliver, Mock()), (2, 1))
+        self.assertEqual(state["existing"]["cursor"], "first")
+        self.assertGreater(state["existing"]["due"], 0)
+        self.assertEqual(state["australia"], {"cursor": "second", "due": 0})
 
 
 if __name__ == "__main__":
