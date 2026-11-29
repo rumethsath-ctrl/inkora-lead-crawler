@@ -1,0 +1,75 @@
+name: Sync registry and probe Overture
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/lead-source-setup.yml']
+permissions:
+  contents: read
+concurrency:
+  group: lead-source-setup
+  cancel-in-progress: false
+jobs:
+  registry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
+      WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+    steps:
+      - name: Sync the deployed INKORA lead tool registry
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from urllib.parse import urlsplit
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          app = os.environ["VERCEL_APP_URL"].strip().rstrip("/")
+          secret = os.environ["WEBHOOK_SECRET"].strip()
+          url = urlsplit(app)
+          if url.scheme != "https" or url.username or not url.hostname or len(secret) < 16:
+              raise SystemExit("INKORA app URL or webhook secret is missing")
+          endpoint = app + "/api/agency/registry"
+          opener = build_opener(NoRedirect())
+          with opener.open(endpoint, timeout=30) as response:
+              counts = json.load(response)
+          expected = counts.get("catalog_expected", 0)
+          if expected < 40604:
+              raise SystemExit("The supplemental catalogue deployment is not ready")
+          if counts.get("catalog_in_registry", 0) < expected:
+              body = b'{"action":"sync"}'
+              req = Request(endpoint, data=body, method="POST",
+                            headers={"Content-Type": "application/json", "X-Inkora-Secret": secret})
+              with opener.open(req, timeout=60) as response:
+                  counts = json.load(response)
+          print(json.dumps({name: counts.get(name) for name in
+                            ("ok", "catalog_expected", "catalog_in_registry", "all_sources", "rows_sent")}))
+          if counts.get("ok") is not True or counts.get("catalog_in_registry", 0) < expected:
+              raise SystemExit("Registry still has missing catalogue entries")
+          PY
+  overture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the Overture dependency
+        run: python -m pip install --requirement continuous/requirements-overture.txt
+      - name: Verify one Overture page without importing
+        run: |
+          PYTHONPATH=continuous python - <<'PY'
+          from overture_source import OverturePlacesSource
+          rows, cursor, done = OverturePlacesSource(page_size=20, timeout=90).fetch("")
+          print(f"Overture eligible={len(rows)} more={bool(cursor)}")
+          if not rows:
+              raise SystemExit("The sample returned no eligible listings")
+          PY
