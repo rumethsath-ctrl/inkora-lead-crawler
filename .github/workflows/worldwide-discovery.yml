@@ -1,0 +1,62 @@
+name: Worldwide lead research
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Count listings without importing
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ['.github/workflows/worldwide-discovery.yml']
+  schedule:
+    - cron: '12,42 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: worldwide-lead-research
+  cancel-in-progress: false
+jobs:
+  research:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
+      WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the public Parquet reader
+        run: python -m pip install --requirement continuous/requirements-overture.txt
+      - name: Verify the research collector
+        run: python -m unittest discover -s continuous -p 'test_worldwide.py'
+      - name: Check authenticated INKORA research storage
+        if: inputs.dry_run != true
+        id: storage
+        continue-on-error: true
+        run: python -u continuous/worldwide.py --probe --state .inkora-research-state/progress.json
+      - name: Restore geography and procurement positions
+        if: steps.storage.outcome == 'success'
+        uses: actions/cache/restore@v4
+        with:
+          path: .inkora-research-state/progress.json
+          key: research-cursors-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: research-cursors-v1-
+      - name: Collect business research
+        if: steps.storage.outcome == 'success'
+        id: collect
+        run: python -u continuous/worldwide.py --state .inkora-research-state/progress.json
+      - name: Preserve completed positions
+        if: always() && (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') && hashFiles('.inkora-research-state/progress.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .inkora-research-state/progress.json
+          key: research-cursors-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Count public business data without importing
+        if: inputs.dry_run == true || steps.storage.outcome == 'failure'
+        run: python -u continuous/worldwide.py --dry-run --state .inkora-research-state/unused.json

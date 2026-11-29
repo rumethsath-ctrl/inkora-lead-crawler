@@ -102,7 +102,30 @@ PAGE_SQL = """
 """
 
 
-def query_page(path, area, after_id, categories, min_confidence, limit, *, connection=None):
+
+INDEX_SQL = """
+    SELECT DISTINCT assets.aws.href
+    FROM read_parquet(?)
+    WHERE collection = 'place' AND type = 'Feature'
+      AND bbox.xmin <= ? AND bbox.xmax >= ?
+      AND bbox.ymin <= ? AND bbox.ymax >= ?
+    ORDER BY 1
+"""
+
+
+def region_files(db, release, area):
+    west, south, east, north = area.bbox
+    index_url = f"https://stac.overturemaps.org/{release}/collections.parquet"
+    files = db.execute(INDEX_SQL, [index_url, east, west, north, south]).fetchall()
+    prefix = f"https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/{release}/theme=places/type=place/"
+    paths = [item[0] for item in files]
+    for path in paths:
+        if not isinstance(path, str) or not path.startswith(prefix) or not re.fullmatch(r"part-[a-zA-Z0-9_.-]+\.parquet", path[len(prefix):]):
+            raise ValueError("Unexpected Overture place index asset")
+    return paths
+
+
+def query_page(path, area, after_id, categories, min_confidence, limit, *, connection=None, indexed_release=None):
     """Query the official remote dataset or an injected DuckDB fixture."""
     if connection is not None:
         west, south, east, north = area.bbox
@@ -120,6 +143,10 @@ def query_page(path, area, after_id, categories, min_confidence, limit, *, conne
         db.execute("SET s3_region = 'us-west-2'")
         db.execute("SET http_timeout = 12")
         db.execute("SET http_retries = 1")
+        if indexed_release:
+            path = region_files(db, indexed_release, area)
+            if not path:
+                return []
         return query_page(path, area, after_id, categories, min_confidence, limit, connection=db)
 
 
@@ -218,7 +245,7 @@ def normalize(record, area, release):
 class OverturePlacesSource:
     def __init__(
         self, areas=DEFAULT_AREAS, release=DEFAULT_RELEASE, categories=None,
-        page_size=150, min_confidence=0.7, timeout=75, connection=None,
+        page_size=150, min_confidence=0.7, timeout=75, connection=None, use_index=False,
     ):
         if not re.fullmatch(r"20\d{2}-\d{2}-\d{2}\.\d+", release):
             raise ValueError("Use a dated Overture release such as 2026-11-18.0")
@@ -238,6 +265,7 @@ class OverturePlacesSource:
         self.min_confidence = min_confidence
         self.timeout = timeout
         self.connection = connection
+        self.use_index = use_index
         self.path = f"s3://overturemaps-us-west-2/release/{release}/theme=places/type=place/*.parquet"
         queue = (release, self.categories, min_confidence, [asdict(area) for area in self.areas])
         self.queue_id = hashlib.sha256(json.dumps(queue, sort_keys=True).encode()).hexdigest()[:16]
@@ -270,6 +298,7 @@ class OverturePlacesSource:
             options = {
                 "path": self.path, "area": asdict(area), "after_id": after_id,
                 "categories": self.categories, "min_confidence": self.min_confidence, "limit": self.page_size + 1,
+                "indexed_release": self.release if self.use_index else None,
             }
             result = subprocess.run(
                 [sys.executable, str(Path(__file__).resolve())],

@@ -1,0 +1,175 @@
+"""Collect global business listings into the separate INKORA research queue."""
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import Request, build_opener
+
+from overture_source import Area, OverturePlacesSource
+from world_regions import world_regions
+from official_world_source import ted_award_winners
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from oss_crawler import ALLOWED, RejectLeadRedirects
+
+PRIORITY = ("LK", "IN", "SG", "DE", "ZA", "JP", "FR", "NL", "NZ", "BR")
+LEAD_FIELDS = ("business_name", "country", "city", "region", "industry", "website", "phone", "source_ref", "signals")
+
+
+def areas():
+    available = [Area(*region) for region in world_regions(exclude=ALLOWED)]
+    first = {code: next((area for area in available if area.country == code), None) for code in PRIORITY}
+    prioritized = [area for area in first.values() if area is not None]
+    return tuple(prioritized + [area for area in available if area not in prioritized])
+
+
+def resume(path):
+    if not path.exists():
+        return {}
+    state = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(state, dict):
+        raise ValueError("Invalid research progress file")
+    return state
+
+
+def checkpoint(state, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(state, separators=(",", ":")), encoding="utf-8")
+    temporary.replace(path)
+
+
+def publish(app, secret, source, rows):
+    rows = [{key: row[key] for key in LEAD_FIELDS if row.get(key)} for row in rows if row.get("website")]
+    if not rows:
+        return {"received": 0, "saved": 0}
+    counts = {"received": 0, "saved": 0}
+    opener = build_opener(RejectLeadRedirects())
+    for start in range(0, len(rows), 250):
+        part = rows[start:start + 250]
+        body = json.dumps({"source": source, "leads": part}, ensure_ascii=False).encode("utf-8")
+        req = Request(app + "/api/agency/research-leads", data=body, method="POST",
+                      headers={"Content-Type": "application/json", "X-Inkora-Secret": secret})
+        with opener.open(req, timeout=40) as res:
+            result = json.load(res)
+        if not isinstance(result, dict) or result.get("ok") is not True or result.get("received") != len(part):
+            raise RuntimeError("INKORA research intake did not acknowledge the batch")
+        counts["received"] += len(part)
+        counts["saved"] += int(result["saved"])
+    return counts
+
+
+def error_tag(error):
+    return f"HTTP {error.code}" if isinstance(error, HTTPError) else type(error).__name__
+
+
+def places(state, source, runs, deliver, persist):
+    world = state.get("places", {})
+    if world.get("queue") != source.queue_id:
+        world = {"queue": source.queue_id, "next": 0, "positions": {}, "done": []}
+    state["places"] = world
+    if world.get("due", 0) > time.time():
+        return 0, 0
+    if len(world["done"]) >= len(source.areas):
+        world.update(next=0, positions={}, done=[], due=0)
+    done = set(world["done"])
+    attempted = succeeded = 0
+    for _ in range(len(source.areas)):
+        idx = world["next"] % len(source.areas)
+        world["next"] = (idx + 1) % len(source.areas)
+        if idx in done:
+            continue
+        attempted += 1
+        area = source.areas[idx]
+        position = world["positions"].get(str(idx), "")
+        try:
+            seed = json.dumps((source.queue_id, idx, position))
+            rows, after, _ = source.fetch(seed)
+            counts = deliver("worldwide-overture", rows)
+            next_page = json.loads(after) if after else None
+            if next_page and next_page[1] == idx:
+                world["positions"][str(idx)] = next_page[2]
+            else:
+                world["positions"].pop(str(idx), None)
+                done.add(idx)
+                world["done"] = sorted(done)
+            print(f"Overture {area.country}: checked={len(rows)} saved={counts['saved']}", flush=True)
+            succeeded += 1
+        except Exception as error:
+            print(f"Overture {area.country}: {error_tag(error)}; region remains queued", flush=True)
+        if len(done) == len(source.areas):
+            world["due"] = time.time() + 7 * 86400
+        persist(state)
+        if attempted >= runs:
+            break
+    return attempted, succeeded
+
+
+def procurement(state, deliver, persist):
+    job = state.setdefault("ted", {"cursor": "", "due": 0})
+    if job["due"] > time.time():
+        return 0, 0
+    try:
+        rows, cursor, done = ted_award_winners(job["cursor"])
+        counts = deliver("ted-procurement", rows)
+        job.update(cursor="" if done else cursor, due=time.time() + (86400 if done else 0))
+        print(f"TED awards: checked={len(rows)} saved={counts['saved']}", flush=True)
+        persist(state)
+        return 1, 1
+    except Exception as error:
+        print(f"TED awards: {error_tag(error)}; procurement page remains queued", flush=True)
+        job["due"] = time.time() + 600
+        persist(state)
+        return 1, 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state", required=True, type=Path)
+    parser.add_argument("--areas", type=int, choices=range(1, 7), default=4)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--probe", action="store_true")
+    args = parser.parse_args()
+    app = os.environ.get("VERCEL_APP_URL", "").strip().rstrip("/")
+    secret = os.environ.get("WEBHOOK_SECRET", "").strip()
+    url = urlsplit(app)
+    if not args.dry_run and (url.scheme != "https" or not url.hostname or url.username
+                             or url.query or url.fragment or len(secret) < 16):
+        parser.error("Configure the INKORA HTTPS app URL and webhook secret")
+    if args.probe:
+        body = json.dumps({"source": "research-probe", "leads": []}).encode()
+        req = Request(app + "/api/agency/research-leads", data=body, method="POST",
+                      headers={"Content-Type": "application/json", "X-Inkora-Secret": secret})
+        try:
+            with build_opener(RejectLeadRedirects()).open(req, timeout=30) as res:
+                result = json.load(res)
+            if result.get("ok") is True and result.get("received") == 0:
+                print("INKORA research storage is ready", flush=True)
+                return 0
+            print("INKORA research storage did not acknowledge the readiness check", flush=True)
+        except Exception as error:
+            print(f"INKORA research storage readiness: {error_tag(error)}", flush=True)
+        return 1
+    source = OverturePlacesSource(areas=areas(), page_size=100, timeout=75, use_index=True)
+    state = {} if args.dry_run else resume(args.state)
+
+    def deliver(name, rows):
+        return {"saved": 0} if args.dry_run else publish(app, secret, name, rows)
+
+    def persist(current):
+        if not args.dry_run:
+            checkpoint(current, args.state)
+
+    print(f"World queue: {len(source.areas)} areas across {len({item.country for item in source.areas})} markets", flush=True)
+    first = procurement(state, deliver, persist)
+    second = places(state, source, args.areas, deliver, persist)
+    return int(first[0] + second[0] > 0 and first[1] + second[1] == 0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
