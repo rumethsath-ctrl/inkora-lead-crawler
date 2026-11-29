@@ -79,6 +79,20 @@ PLACE_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 CATEGORY = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*")
 
 
+class OvertureQueryError(RuntimeError):
+    def __init__(self, details):
+        details = details.casefold()
+        if "out of memory" in details or "outofmemoryexception" in details:
+            self.category = "memory"
+        elif "unexpected overture place index asset" in details:
+            self.category = "index asset"
+        elif any(marker in details for marker in ("http", "connection", "ioexception")):
+            self.category = "remote read"
+        else:
+            self.category = "query"
+        super().__init__(f"Overture {self.category} failed")
+
+
 @dataclass(frozen=True)
 class Area:
     country: str
@@ -337,7 +351,7 @@ class OverturePlacesSource:
                 timeout=self.timeout, check=False,
             )
             if result.returncode:
-                raise RuntimeError("Overture query failed. Check the DuckDB installation and public bucket access.")
+                raise OvertureQueryError(result.stderr)
             records = json.loads(result.stdout)
         else:
             records = query_page(

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from extended_regions import extended_regions
-from overture_source import Area, OverturePlacesSource, normalize, region_files
+from overture_source import Area, OverturePlacesSource, OvertureQueryError, normalize, region_files
 from world_regions import _overlaps
 from worldwide import areas, places, publish, registry_pages, sharded_source
 
@@ -105,6 +105,22 @@ class WorldwideTests(unittest.TestCase):
         )
         result = normalize(record, areas()[0], "2026-11-18.0")
         self.assertEqual(result["industry"], "Optometry")
+
+    def test_due_failed_region_retries_without_resetting_the_scan(self):
+        state = {"places": {"queue": "fixture", "next": 1, "positions": {"0": "old-page"},
+                            "done": [], "retry": {"0": 100}}}
+        regions = [SimpleNamespace(country=country) for country in ("BW", "CO", "SG")]
+        source = SimpleNamespace(queue_id="fixture", areas=regions,
+                                 fetch=Mock(return_value=([], "", True)))
+        with patch("worldwide.time.time", return_value=200):
+            self.assertEqual(places(state, source, 2, Mock(return_value={"saved": 0}), Mock()), (2, 2))
+        self.assertEqual(source.fetch.call_args_list[0].args[0], json.dumps(("fixture", 0, "old-page")))
+        self.assertEqual(state["places"]["next"], 2)
+        self.assertEqual(state["places"]["retry"], {})
+
+    def test_query_failure_diagnostic_omits_provider_exception_text(self):
+        error = OvertureQueryError("IO Error: HTTP request details which should not be logged")
+        self.assertEqual(str(error), "Overture remote read failed")
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import time
+from itertools import chain
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
@@ -19,8 +20,9 @@ from germany_source import germany_hospital_leads
 from germanic_source import germanic_leads
 from new_zealand_source import new_zealand_leads
 from norway_source import norway_leads
-from overture_source import ADDITIONAL_INDUSTRY_CATEGORIES, Area, OverturePlacesSource
+from overture_source import ADDITIONAL_INDUSTRY_CATEGORIES, Area, OverturePlacesSource, OvertureQueryError
 from ror_source import ror_leads
+from singapore_childcare_source import singapore_childcare_leads
 from wikidata_source import wikidata_leads
 from world_regions import world_regions
 from official_world_source import ted_award_winners
@@ -43,6 +45,7 @@ REGISTRIES = (
     ("france_education", "fr-education-directory", "France Education Directory", france_leads, 14),
     ("norway_business", "no-brreg-companies", "Norway Brønnøysund Register", norway_leads, 14),
     ("valencia_tourism", "valencia-tourism", "Spain Valencia Tourism", additional_region_leads, 30),
+    ("singapore_childcare", "sg-ecda-centres", "Singapore ECDA Centres", singapore_childcare_leads, 7),
 )
 
 
@@ -99,6 +102,8 @@ def publish(app, secret, source, rows):
 
 
 def error_tag(error):
+    if isinstance(error, OvertureQueryError):
+        return str(error)
     return f"HTTP {error.code}" if isinstance(error, HTTPError) else type(error).__name__
 
 
@@ -143,7 +148,7 @@ def verify_saved(app, secret):
     opener = build_opener(RejectLeadRedirects())
     endpoint = app + "/api/agency/research-leads"
     headers = {"X-Inkora-Secret": secret}
-    for country in ("", "LK", "AU", "TW", "IT", "NZ", "DE", "MX", "IN", "BR", "ZA", "FR", "NO", "ES"):
+    for country in ("", "LK", "AU", "TW", "IT", "NZ", "DE", "MX", "IN", "BR", "ZA", "FR", "NO", "ES", "SG"):
         cursor = None
         seen = set()
         sources = set()
@@ -176,17 +181,25 @@ def places(state, source, runs, deliver, persist, key="places", label="Overture"
     if world.get("queue") != source.queue_id:
         world = {"queue": source.queue_id, "next": 0, "positions": {}, "done": []}
     state[key] = world
-    if world.get("due", 0) > time.time():
+    now = time.time()
+    if world.get("due", 0) > now:
         return 0, 0
     if len(world["done"]) >= len(source.areas):
-        world.update(next=0, positions={}, done=[], due=0)
+        world.update(next=0, positions={}, done=[], retry={}, due=0)
     done = set(world["done"])
+    retry = world.setdefault("retry", {})
+    due_retries = sorted(((due, int(idx)) for idx, due in retry.items() if due <= now))
+    priority = ((True, idx) for _, idx in due_retries[:max(1, runs // 3)])
+    start = world["next"]
+    upcoming = ((False, (start + offset) % len(source.areas)) for offset in range(len(source.areas)))
+    visited = set()
     attempted = succeeded = 0
-    for _ in range(len(source.areas)):
-        idx = world["next"] % len(source.areas)
-        world["next"] = (idx + 1) % len(source.areas)
-        if idx in done:
+    for retried, idx in chain(priority, upcoming):
+        if not retried:
+            world["next"] = (idx + 1) % len(source.areas)
+        if idx in done or idx in visited or retry.get(str(idx), 0) > now:
             continue
+        visited.add(idx)
         attempted += 1
         area = source.areas[idx]
         position = world["positions"].get(str(idx), "")
@@ -201,10 +214,12 @@ def places(state, source, runs, deliver, persist, key="places", label="Overture"
                 world["positions"].pop(str(idx), None)
                 done.add(idx)
                 world["done"] = sorted(done)
+            retry.pop(str(idx), None)
             print(f"{label} {area.country}: checked={len(rows)} {delivery_summary(counts)}", flush=True)
             succeeded += 1
         except Exception as error:
             print(f"{label} {area.country}: {error_tag(error)}; region remains queued", flush=True)
+            retry[str(idx)] = time.time() + 600
         if len(done) == len(source.areas):
             world["due"] = time.time() + 7 * 86400
         persist(state)
