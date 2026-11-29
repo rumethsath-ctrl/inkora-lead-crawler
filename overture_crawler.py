@@ -89,12 +89,28 @@ def main() -> int:
     con = duckdb.connect()
     con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2'; SET threads=8;")
 
+    # The category columns changed between releases (categories -> taxonomy / basic_category); use what this one has.
+    cols = {r[0]: r[1] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{src}', hive_partitioning=1) LIMIT 1").fetchall()}
+    log("columns: " + ", ".join(f"{k}" for k in cols))
+    if "categories" in cols:
+        cat_sql, alt_sql = "categories.primary", "categories.alternate"
+    elif "taxonomy" in cols:
+        cat_sql = "taxonomy.primary"
+        alt_sql = "taxonomy.hierarchy" if "hierarchy" in cols["taxonomy"] else ("taxonomy.alternates" if "alternates" in cols["taxonomy"] else "[]::VARCHAR[]")
+        log("taxonomy: " + cols["taxonomy"][:300])
+    elif "basic_category" in cols:
+        cat_sql, alt_sql = "basic_category", "[]::VARCHAR[]"
+    else:
+        log("STOPPED: no category column in this release")
+        return 1
+    if "basic_category" in cols and "categories" not in cols:
+        cat_sql = f"coalesce({cat_sql}, basic_category)"
     everything = [(cc, name) for cc in CITIES for name in CITIES[cc]]
     offset = args.offset if args.offset >= 0 else int(time.time() // 1800) * args.cities
     picked = [everything[(offset + i) % len(everything)] for i in range(min(args.cities, len(everything)))]
     started, sent_total = time.time(), {"received": 0, "inserted": 0, "updated": 0}
     likes = sorted({k for keys in INDUSTRY_WORDS.values() for k in keys})
-    cat_filter = " OR ".join(f"lower(categories.primary) LIKE '%{k}%'" for k in likes)
+    cat_filter = " OR ".join(f"lower({cat_sql}) LIKE '%{k}%'" for k in likes)
 
     for cc, city in picked:
         if (time.time() - started) / 60 > args.minutes:
@@ -104,7 +120,7 @@ def main() -> int:
         t0 = time.time()
         try:
             rows = con.execute(f"""
-              SELECT names.primary AS name, categories.primary AS cat, categories.alternate AS alts,
+              SELECT names.primary AS name, {cat_sql} AS cat, {alt_sql} AS alts,
                      websites[1] AS website, phones[1] AS phone, addresses[1].locality AS locality, addresses[1].country AS country
                 FROM read_parquet('{src}', hive_partitioning=1)
                WHERE bbox.xmin BETWEEN {west} AND {east} AND bbox.ymin BETWEEN {south} AND {north}
