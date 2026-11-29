@@ -58,6 +58,13 @@ jobs:
         run: |
           code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=verify,outreach")
           echo "HTTP $code"; head -c 600 answer.json; echo
+          # check the rest of the waiting addresses: up to 3,000 per call, until none are left (at most 20 calls)
+          for i in $(seq 1 20); do
+            grep -q '"checked":0' answer.json && break
+            grep -q '"nothing_to_check"' answer.json && break
+            curl -sS -o answer.json --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=verify" || break
+            echo "verify $i: $(head -c 300 answer.json)"
+          done
           test "$code" = "200"
 
   # GitHub's own timer often skips runs (once in 17 hours overnight), so each run starts the next one itself.
