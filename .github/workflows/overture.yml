@@ -1,6 +1,7 @@
 # File: .github/workflows/overture.yml
 # Overture Maps lead finder (overture_crawler.py): businesses from the open Overture "places" data that the OSM crawler
-# may have missed. Duplicates are merged by the app. Each run starts the next one; the timer restarts the chain.
+# may have missed. Duplicates are merged by the app. Twice a day, 12 cities and at most 170 businesses per city, so the
+# free database never fills up (about 4,000 new leads a day at most, best first).
 # Repository secrets needed:  VERCEL_APP_URL  and  WEBHOOK_SECRET
 name: Overture lead finder
 on:
@@ -10,7 +11,7 @@ on:
         description: "Only count, do not send"
         default: "false"
   schedule:
-    - cron: "17,47 * * * *"
+    - cron: "17 3,15 * * *"
 concurrency:
   group: overture
   cancel-in-progress: false
@@ -42,9 +43,7 @@ jobs:
     permissions:
       actions: write
     steps:
-      - name: Start the next run, and the email finder for the new websites
+      - name: Start the email finder for the new websites
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh workflow run overture.yml --repo "$GITHUB_REPOSITORY" --ref main
-          gh workflow run email-finder.yml --repo "$GITHUB_REPOSITORY" --ref main
+        run: gh workflow run email-finder.yml --repo "$GITHUB_REPOSITORY" --ref main
