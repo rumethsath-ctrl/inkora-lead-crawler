@@ -73,7 +73,10 @@ jobs:
       - name: Start the next run
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run lead-crawler.yml --repo "$GITHUB_REPOSITORY" --ref main
+        run: |
+          gh workflow run lead-crawler.yml --repo "$GITHUB_REPOSITORY" --ref main
+          # new leads with only a website: look for their email straight away (one finder at a time)
+          gh workflow run email-finder.yml --repo "$GITHUB_REPOSITORY" --ref main
 
   # GitHub switches off scheduled workflows in a public repository after 60 days without a commit.
   # This keeps the crawler always on: when the last commit is older than 40 days it adds an empty one.
