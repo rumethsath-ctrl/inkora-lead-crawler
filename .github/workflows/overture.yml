@@ -8,8 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Only count, do not send"
-        default: "false"
+        description: "Only count, do not import"
+        type: boolean
+        default: false
   schedule:
     - cron: "17 3,15 * * *"
 concurrency:
@@ -37,12 +38,14 @@ jobs:
         run: python -m unittest test_overture_compat
       - name: Find businesses in the Overture places data
         id: discover
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then extra="--dry-run"; else extra=""; fi
+          if [ "$DRY_RUN" = "true" ]; then extra="--dry-run"; else extra=""; fi
           python -u overture_crawler.py --cities 12 --minutes 22 $extra
   next:
     needs: find
-    if: needs.find.result == 'success' && github.event.inputs.dry_run != 'true' && github.ref == 'refs/heads/main' && needs.find.outputs.saved != '' && needs.find.outputs.saved != '0'
+    if: needs.find.result == 'success' && !inputs.dry_run && github.ref == 'refs/heads/main' && needs.find.outputs.saved != '' && needs.find.outputs.saved != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
