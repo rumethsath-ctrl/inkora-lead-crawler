@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 from extended_regions import extended_regions
 from test_datatourisme_source import DatatourismeTests  # Included in the existing worldwide CI suite.
+from test_netherlands_education_source import NetherlandsEducationTests
 from overture_source import Area, OverturePlacesSource, OvertureQueryError, normalize, region_files
 from world_regions import _overlaps
 from worldwide import (RESTAURANT_SOURCE, areas, main, places, publish, registry_pages,
