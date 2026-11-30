@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/test-site-finder.yml'
       - 'site_structured_contacts.py'
+      - 'site_social_profiles.py'
+      - 'oss_crawler.py'
       - 'enrich_sites.py'
       - 'requirements-site-email.txt'
       - 'test_site_structured_contacts.py'
