@@ -128,11 +128,26 @@ def main() -> int:
     started, total, found = time.time(), 0, 0
     while (time.time() - started) / 60 < args.minutes:
         try:
-            sites = call(app, secret, "GET", query=f"?limit={args.batch}").get("sites") or []
+            batch = call(app, secret, "GET", query=f"?limit={args.batch}")
+            if not isinstance(batch, dict) or batch.get("ok") is False:
+                raise ValueError("website queue unavailable")
+            sites = batch.get("sites") or []
         except Exception as err:
             log(f"could not get websites: {err}")
             return 1
         if not sites:
+            if batch.get("research_available") is False:
+                log("research backlog unavailable; retained work will be retried by the next cloud run")
+                return 1
+            if batch.get("research_pending") is True:
+                # A bounded historical page may have no restaurant matches. Keep
+                # advancing the durable backlog within this job's existing budget.
+                log("research backlog is still being scanned; continuing without sending email")
+                time.sleep(min(3, max(0, args.minutes * 60 - (time.time() - started))))
+                continue
+            if type(batch.get("research_deferred")) is int and batch["research_deferred"] > 0:
+                log(f"no websites left to check now; {batch['research_deferred']} research backlog items retained for retry")
+                break
             log("no websites left to check")
             break
         with ThreadPoolExecutor(max_workers=args.workers) as pool:

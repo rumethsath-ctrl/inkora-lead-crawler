@@ -55,6 +55,53 @@ class EmailSourceTests(unittest.TestCase):
                 self.assertEqual(summaries, [] if expected is None else [expected])
                 self.assertNotIn('private-', '\n'.join(messages))
 
+    def test_empty_historical_page_does_not_abandon_pending_restaurant_work(self):
+        replies = [
+            {'ok': True, 'sites': [], 'research_available': True, 'research_pending': True},
+            {'ok': True, 'sites': [{'id': 'research:queued', 'website': 'https://bistro.fr'}], 'research_pending': True},
+            {'ok': True, 'found': 1, 'research': {'found': 1, 'none': 0, 'suppressed': 0}},
+            {'ok': True, 'sites': [], 'research_pending': False},
+        ]
+        with patch('sys.argv', ['enrich_sites.py', '--minutes', '1', '--workers', '1']), \
+                patch.dict('os.environ', {'WEBHOOK_SECRET': 'local-fixture'}), \
+                patch('enrich_sites.call', side_effect=replies) as caller, \
+                patch('enrich_sites.check', return_value={'id': 'research:queued', 'email': 'hello@bistro.fr'}), \
+                patch('enrich_sites.time.sleep') as sleep, patch('enrich_sites.log') as logger:
+            self.assertEqual(main(), 0)
+        self.assertEqual(caller.call_count, 4)
+        sleep.assert_called_once()
+        self.assertIn('done: 1 websites checked, 1 new emails', [call.args[0] for call in logger.call_args_list])
+
+    def test_pending_scan_stops_at_the_existing_execution_budget(self):
+        clock = [0, 0, 0, 61, 61]
+        with patch('sys.argv', ['enrich_sites.py', '--minutes', '1']), \
+                patch.dict('os.environ', {'WEBHOOK_SECRET': 'local-fixture'}), \
+                patch('enrich_sites.call', return_value={'ok': True, 'sites': [], 'research_pending': True}) as caller, \
+                patch('enrich_sites.time.time', side_effect=clock), \
+                patch('enrich_sites.time.sleep'), patch('enrich_sites.log'):
+            self.assertEqual(main(), 0)
+        self.assertEqual(caller.call_count, 1)
+
+    def test_unavailable_research_storage_is_not_reported_as_a_drained_queue(self):
+        with patch('sys.argv', ['enrich_sites.py', '--minutes', '1']), \
+                patch.dict('os.environ', {'WEBHOOK_SECRET': 'local-fixture'}), \
+                patch('enrich_sites.call', return_value={'ok': True, 'sites': [], 'research_available': False}), \
+                patch('enrich_sites.log') as logger:
+            self.assertEqual(main(), 1)
+        self.assertNotIn('no websites left to check', [call.args[0] for call in logger.call_args_list])
+
+    def test_future_backoff_stops_the_current_chain_without_losing_retained_work(self):
+        with patch('sys.argv', ['enrich_sites.py', '--minutes', '1']), \
+                patch.dict('os.environ', {'WEBHOOK_SECRET': 'local-fixture'}), \
+                patch('enrich_sites.call', return_value={'ok': True, 'sites': [], 'research_pending': False,
+                                                        'research_deferred': 3}) as caller, \
+                patch('enrich_sites.time.sleep') as sleep, patch('enrich_sites.log') as logger:
+            self.assertEqual(main(), 0)
+        self.assertEqual(caller.call_count, 1)
+        sleep.assert_not_called()
+        self.assertIn('no websites left to check now; 3 research backlog items retained for retry',
+                      [call.args[0] for call in logger.call_args_list])
+
 
 if __name__ == '__main__':
     unittest.main()

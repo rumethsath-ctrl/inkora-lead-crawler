@@ -116,6 +116,10 @@ def publish(app, secret, source, rows):
             for key in ("queued", "existing", "deferred", "failed"):
                 value = enrichment.get(key)
                 summary.append(f"{key}={value if type(value) is int and value >= 0 else 'unknown'}")
+            for key in ("backlog_retained", "backlog_manifests"):
+                if key in enrichment:
+                    value = enrichment.get(key)
+                    summary.append(f"{key}={value if type(value) is int and value >= 0 else 'unknown'}")
             status = enrichment.get("status")
             summary.append(f"status={status if status in ('ready', 'partial', 'unavailable') else 'unknown'}")
             print("Restaurant enrichment queue: " + " ".join(summary), flush=True)
