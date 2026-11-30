@@ -69,14 +69,17 @@ class ContactPageLinks(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag == "a" and self.href is not None:
-            self.links.append((self.href, page_name("".join(self.label)), page_name(self.label[0])))
+            self.links.append((self.href, page_name("".join(self.label[1:])), page_name(self.label[0])))
             self.href = None
             self.label = []
 
 
 def local_contact_pages(page: str, website: str) -> list[str]:
     parser = ContactPageLinks()
-    parser.feed(page)
+    try:
+        parser.feed(page)
+    except (AssertionError, ValueError):
+        pass  # Preserve collected links and let the fixed path fallback continue.
     base = urlsplit(website)
     host = (base.hostname or "").rstrip(".").removeprefix("www.")
     contact = []
@@ -103,9 +106,9 @@ def local_contact_pages(page: str, website: str) -> list[str]:
                               fragment="").geturl()
         if url == base._replace(fragment="").geturl():
             continue
-        if names & CONTACT_PAGE_NAMES:
+        if names & CONTACT_PAGE_NAMES or re.search(r"\b(?:contact|get in touch)\b", label):
             contact.append(url)
-        elif names & {"about", "about us"}:
+        elif names & {"about", "about us"} or re.search(r"\babout\b", label):
             about.append(url)
     return list(dict.fromkeys(contact + about))
 

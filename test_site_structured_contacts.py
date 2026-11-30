@@ -7,7 +7,7 @@ from site_structured_contacts import find_structured_contact
 
 class WebsiteFinderTests(unittest.TestCase):
     def test_local_contact_links_include_non_english_navigation(self):
-        page = """<a href="/es/ayuda"><span>Contáctanos</span></a>
+        page = """<a href="/es/ayuda" aria-label="Reach our office"><span>Contáctanos</span></a>
         <a href="/de/kontakt/index.html">Mail</a>
         <a href="/ar/office" aria-label="اتصل بنا"><span>✉</span></a>
         <a href="/ja/お問い合わせ">Mail</a>
@@ -29,6 +29,11 @@ class WebsiteFinderTests(unittest.TestCase):
             local_contact_pages(page, "https://firm.example.org/"),
             ["https://www.firm.example.org/contato"],
         )
+
+    def test_malformed_markup_keeps_prior_links_and_preserves_english_phrases(self):
+        page = '<a href="/reach-us">How to contact our dentists</a><![bad]>'
+        self.assertEqual(local_contact_pages(page, "https://firm.example.org/"),
+                         ["https://firm.example.org/reach-us"])
 
     @patch("enrich_sites.fetch")
     def test_check_records_the_published_address_and_local_source_url(self, mock_fetch):
