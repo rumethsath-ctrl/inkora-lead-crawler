@@ -5,7 +5,7 @@ and sends them to the app, which keeps one row per website or email (so anything
 duplicate and is merged, not added twice). The website email finder then looks for each one's published email.
 
 Usage:  python overture_crawler.py --cities 12 --minutes 22
-Environment: WEBHOOK_SECRET (required), VERCEL_APP_URL (optional), OVERTURE_RELEASE (optional, e.g. 2026-11-19.0).
+Environment: WEBHOOK_SECRET (required), VERCEL_APP_URL (optional), OVERTURE_RELEASE (optional, e.g. 2026-11-18.0).
 Licence: All rights reserved (see LICENSE). Not for use outside Inkora Desk without written permission.
 Data: Overture Maps places, CDLA-Permissive-2.0 (https://docs.overturemaps.org/attribution).
 """
@@ -24,7 +24,7 @@ import duckdb
 
 from oss_crawler import APP_DEFAULT, CITIES, log, send
 
-# Overture category names contain these words (checked against categories.primary and alternates)
+# Match industry words against each available Overture category label.
 INDUSTRY_WORDS = {
     "dental": ["dentist", "dental", "orthodont"],
     "salon": ["hair_salon", "beauty_salon", "nail_salon", "barber"],
@@ -66,6 +66,38 @@ def industry_of(cat: str, alts: list[str]) -> str | None:
     return None
 
 
+def category_expressions(columns: dict[str, str]) -> tuple[str, str]:
+    """Return DuckDB expressions over the active release's available category fields."""
+    empty = "[]::VARCHAR[]"
+    alternatives = []
+    if "taxonomy" in columns:
+        primary = "taxonomy.primary"
+        for field in ("hierarchy", "alternates"):
+            if re.search(r"\b" + field + r"\b", columns["taxonomy"]):
+                alternatives.append(f"coalesce(taxonomy.{field}, {empty})")
+        if "basic_category" in columns:
+            primary = "coalesce(taxonomy.primary, basic_category)"
+            alternatives.append("[basic_category]")
+    elif "categories" in columns:
+        primary = "categories.primary"
+        if re.search(r"\balternate\b", columns["categories"]):
+            alternatives.append(f"coalesce(categories.alternate, {empty})")
+    elif "basic_category" in columns:
+        primary = "basic_category"
+    else:
+        raise ValueError("no category column in this release")
+    return primary, " || ".join(alternatives) or empty
+
+
+def category_filter(primary: str, alternatives: str) -> str:
+    words = sorted({key.strip("_") for keys in INDUSTRY_WORDS.values() for key in keys})
+    pattern = "(^|_)(" + "|".join(re.escape(word) for word in words) + ")"
+    return (
+        f"regexp_matches(lower(coalesce({primary}, '')), '{pattern}')"
+        f" OR len(list_filter({alternatives}, label -> regexp_matches(lower(label), '{pattern}'))) > 0"
+    )
+
+
 def domain_of(url: str) -> str:
     host = (urlparse(url if "://" in url else "https://" + url).hostname or "").lower()
     return host[4:] if host.startswith("www.") else host
@@ -94,26 +126,19 @@ def main() -> int:
     # The category columns changed between releases (categories -> taxonomy / basic_category); use what this one has.
     cols = {r[0]: r[1] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{src}', hive_partitioning=1) LIMIT 1").fetchall()}
     log("columns: " + ", ".join(f"{k}" for k in cols))
-    if "categories" in cols:
-        cat_sql, alt_sql = "categories.primary", "categories.alternate"
-    elif "taxonomy" in cols:
-        cat_sql = "taxonomy.primary"
-        alt_sql = "taxonomy.hierarchy" if "hierarchy" in cols["taxonomy"] else ("taxonomy.alternates" if "alternates" in cols["taxonomy"] else "[]::VARCHAR[]")
-        log("taxonomy: " + cols["taxonomy"][:300])
-    elif "basic_category" in cols:
-        cat_sql, alt_sql = "basic_category", "[]::VARCHAR[]"
-    else:
-        log("STOPPED: no category column in this release")
+    try:
+        cat_sql, alt_sql = category_expressions(cols)
+    except ValueError as err:
+        log(f"STOPPED: {err}")
         return 1
     email_sql = "emails[1]" if "emails" in cols else "NULL::VARCHAR"
-    if "basic_category" in cols and "categories" not in cols:
-        cat_sql = f"coalesce({cat_sql}, basic_category)"
     everything = [(cc, name) for cc in CITIES for name in CITIES[cc]]
     offset = args.offset if args.offset >= 0 else int(time.time() // 43200) * args.cities   # a new set every 12 hours
     picked = [everything[(offset + i) % len(everything)] for i in range(min(args.cities, len(everything)))]
     started, sent_total = time.time(), {"received": 0, "inserted": 0, "updated": 0}
-    likes = sorted({k.strip("_") for keys in INDUSTRY_WORDS.values() for k in keys})
-    cat_filter = "regexp_matches(lower(coalesce(" + cat_sql + ", '')), '(^|_)(" + "|".join(re.escape(k) for k in likes) + ")')"
+    cat_filter = category_filter(cat_sql, alt_sql)
+    completed_queries = 0
+    failed_delivery = False
 
     for cc, city in picked:
         if (time.time() - started) / 60 > args.minutes:
@@ -136,6 +161,7 @@ def main() -> int:
         except Exception as err:
             log(f"{city}: query failed: {str(err)[:200]}")
             continue
+        completed_queries += 1
         leads, seen = [], set()
         for name, cat, alts, website, phone, locality, country, email in rows:
             if len(leads) >= args.per_city:
@@ -162,8 +188,17 @@ def main() -> int:
                 sent_total[k] += int(got.get(k) or 0)
             log(f"{city} ({cc}): {len(leads)} businesses sent ({took:.0f}s): {json.dumps(got)}")
         except Exception as err:
+            failed_delivery = True
             log(f"{city}: could not send: {str(err)[:200]}")
     log(f"done: {json.dumps(sent_total)}")
+    saved = sent_total["inserted"] + sent_total["updated"]
+    if not completed_queries or (failed_delivery and not saved):
+        log("STOPPED: no successful query or no acknowledged saves after a delivery failure")
+        return 1
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if output_path:
+        with open(output_path, "a", encoding="utf-8") as output:
+            print(f"saved={saved}", file=output)
     return 0
 
 

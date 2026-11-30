@@ -21,6 +21,8 @@ jobs:
   find:
     runs-on: ubuntu-latest
     timeout-minutes: 29
+    outputs:
+      saved: ${{ steps.discover.outputs.saved }}
     env:
       VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
       WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
@@ -31,13 +33,16 @@ jobs:
           python-version: "3.12"
       - name: Install DuckDB
         run: pip install --quiet duckdb==1.1.3
+      - name: Check Places schema compatibility
+        run: python -m unittest test_overture_compat
       - name: Find businesses in the Overture places data
+        id: discover
         run: |
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then extra="--dry-run"; else extra=""; fi
           python -u overture_crawler.py --cities 12 --minutes 22 $extra
   next:
     needs: find
-    if: needs.find.result == 'success' && github.event.inputs.dry_run != 'true' && github.ref == 'refs/heads/main'
+    if: needs.find.result == 'success' && github.event.inputs.dry_run != 'true' && github.ref == 'refs/heads/main' && needs.find.outputs.saved != '' && needs.find.outputs.saved != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
