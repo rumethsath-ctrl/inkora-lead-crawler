@@ -188,6 +188,44 @@ class WorldwideTests(unittest.TestCase):
                 counts = publish("https://example.org", "local-fixture", "testing", rows)
                 self.assertEqual((counts["inserted"], counts["updated"]), expected)
 
+    def test_restaurant_queue_counts_are_logged_without_changing_delivery_counts(self):
+        response = {"ok": True, "received": 2, "saved": 2, "inserted": 2, "updated": 0,
+                    "contact_enrichment": {"queued": 1, "existing": 0, "deferred": 1, "failed": 1,
+                                           "status": "partial", "email": "private-contact@example.org"}}
+        output = io.StringIO()
+        with patch("worldwide.build_opener"), patch("worldwide.json.load", return_value=response), \
+                redirect_stdout(output):
+            counts = publish("https://example.org", "local-fixture", RESTAURANT_SOURCE,
+                             [{"website": "https://example.org"}] * 2)
+        self.assertEqual(counts, {"received": 2, "saved": 2, "inserted": 2, "updated": 0})
+        self.assertEqual(output.getvalue().strip(),
+                         "Restaurant enrichment queue: queued=1 existing=0 deferred=1 failed=1 status=partial")
+        self.assertNotIn("private-contact", output.getvalue())
+
+    def test_invalid_optional_queue_metrics_do_not_change_delivery_or_leak_text(self):
+        response = {"ok": True, "received": 1, "saved": 1, "inserted": 0, "updated": 1,
+                    "contact_enrichment": {"queued": True, "existing": -1, "deferred": "private-value",
+                                           "failed": None, "status": "private-status"}}
+        output = io.StringIO()
+        with patch("worldwide.build_opener"), patch("worldwide.json.load", return_value=response), \
+                redirect_stdout(output):
+            counts = publish("https://example.org", "local-fixture", RESTAURANT_SOURCE,
+                             [{"website": "https://example.org"}])
+        self.assertEqual(counts["saved"], 1)
+        self.assertEqual(output.getvalue().strip(),
+                         "Restaurant enrichment queue: queued=unknown existing=unknown deferred=unknown failed=unknown status=unknown")
+        self.assertNotIn("private-", output.getvalue())
+
+    def test_legacy_intake_response_does_not_invent_enrichment_metrics(self):
+        response = {"ok": True, "received": 1, "saved": 1, "inserted": 1, "updated": 0}
+        output = io.StringIO()
+        with patch("worldwide.build_opener"), patch("worldwide.json.load", return_value=response), \
+                redirect_stdout(output):
+            counts = publish("https://example.org", "local-fixture", "testing",
+                             [{"website": "https://example.org"}])
+        self.assertEqual(counts["inserted"], 1)
+        self.assertEqual(output.getvalue(), "")
+
     def test_new_sector_labels_do_not_fall_back_to_broader_industries(self):
         record = (
             "5e6a85d8-8f57-4e55-a853-74d4a4725250", "Sample optometry", "outpatient_care_facility",

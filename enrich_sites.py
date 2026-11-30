@@ -141,6 +141,13 @@ def main() -> int:
             try:
                 out = call(app, secret, "POST", {"items": items[i:i + 200]})
                 found += int(out.get("found") or 0)
+                research = out.get("research")
+                if isinstance(research, dict):
+                    summary = []
+                    for key in ("found", "none", "suppressed"):
+                        value = research.get(key)
+                        summary.append(f"{key}={value if type(value) is int and value >= 0 else 'unknown'}")
+                    log("research contacts saved: " + " ".join(summary))
             except Exception as err:
                 log(f"could not save results: {err}")
         total += len(items)

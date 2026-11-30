@@ -110,6 +110,15 @@ def publish(app, secret, source, rows):
         counts["saved"] += saved
         for key, count in (("inserted", inserted), ("updated", updated)):
             counts[key] = None if counts[key] is None or count is None else counts[key] + count
+        enrichment = result.get("contact_enrichment")
+        if isinstance(enrichment, dict):
+            summary = []
+            for key in ("queued", "existing", "deferred", "failed"):
+                value = enrichment.get(key)
+                summary.append(f"{key}={value if type(value) is int and value >= 0 else 'unknown'}")
+            status = enrichment.get("status")
+            summary.append(f"status={status if status in ('ready', 'partial', 'unavailable') else 'unknown'}")
+            print("Restaurant enrichment queue: " + " ".join(summary), flush=True)
     return counts
 
 

@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from enrich_sites import check
+from enrich_sites import check, main
 
 
 class EmailSourceTests(unittest.TestCase):
@@ -27,6 +27,33 @@ class EmailSourceTests(unittest.TestCase):
             result = check({'id': 'research:listing', 'website': 'https://bistro.fr/'}, 0)
         self.assertIsNone(result['email'])
         self.assertNotIn('email_source_url', result['signals'])
+
+    def test_finder_logs_research_outcomes_separately_and_preserves_combined_totals(self):
+        responses = (
+            ({'found': 1, 'none': 1, 'suppressed': 1, 'email': 'private-contact@example.org'},
+             'research contacts saved: found=1 none=1 suppressed=1'),
+            ({'found': True, 'none': -1, 'suppressed': 'private-value'},
+             'research contacts saved: found=unknown none=unknown suppressed=unknown'),
+            (None, None),
+        )
+        for research, expected in responses:
+            with self.subTest(research=research):
+                response = {'ok': True, 'found': 2}
+                if research is not None:
+                    response['research'] = research
+                sites = [{'id': str(index), 'website': 'https://example.org'} for index in range(4)]
+                with patch('sys.argv', ['enrich_sites.py', '--minutes', '1', '--workers', '1', '--pause', '0']), \
+                        patch.dict('os.environ', {'WEBHOOK_SECRET': 'local-fixture', 'VERCEL_APP_URL': 'https://example.org'}), \
+                        patch('enrich_sites.call', side_effect=[{'sites': sites}, response, {'sites': []}]) as caller, \
+                        patch('enrich_sites.check', side_effect=lambda site, _pause: {'id': site['id'], 'email': None}), \
+                        patch('enrich_sites.log') as logger:
+                    self.assertEqual(main(), 0)
+                messages = [call.args[0] for call in logger.call_args_list]
+                self.assertEqual(caller.call_count, 3)
+                self.assertIn('done: 4 websites checked, 2 new emails', messages)
+                summaries = [line for line in messages if line.startswith('research contacts saved:')]
+                self.assertEqual(summaries, [] if expected is None else [expected])
+                self.assertNotIn('private-', '\n'.join(messages))
 
 
 if __name__ == '__main__':
