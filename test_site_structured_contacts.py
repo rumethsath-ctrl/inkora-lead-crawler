@@ -206,6 +206,24 @@ class BusinessSocialProfilesTests(unittest.TestCase):
         self.assertEqual(business_social_profiles(html, site), [])
         self.assertEqual(business_social_profiles(html, "https://www.instagram.com/dental"), [])
 
+    def test_records_tiktok_and_reddit_community_from_business_metadata(self):
+        site = "https://hotel.example.org/contact"
+        html = self.page([
+            {"@type": "Person", "url": site, "sameAs": "https://www.reddit.com/user/staff"},
+            {"@type": "Organization", "url": "https://unrelated.example.org/", "sameAs": "https://www.tiktok.com/@unrelated"},
+            {"@type": "Organization", "url": site, "sameAs": [
+                "https://www.tiktok.com/@Hotel/video/123",
+                "https://www.tiktok.com/@Hotel_Official?tracking=1",
+                "https://www.reddit.com/r/HotelTravel/comments/42/offer",
+                "https://www.reddit.com/user/staff",
+                "https://old.reddit.com/r/HotelTravel/?from=website",
+            ]},
+        ])
+        self.assertEqual(business_social_profiles(html, site), [
+            {"platform": "tiktok", "url": "https://www.tiktok.com/@hotel_official", "source_url": site},
+            {"platform": "reddit", "url": "https://www.reddit.com/r/hoteltravel", "source_url": site},
+        ])
+
     @patch("enrich_sites.fetch")
     def test_uses_only_existing_website_requests_and_adds_evidence_without_email(self, mock_fetch):
         site = "https://dental.example.org/"
@@ -224,9 +242,11 @@ class BusinessSocialProfilesTests(unittest.TestCase):
 
     @patch("enrich_sites.fetch")
     def test_research_will_not_fetch_direct_social_urls(self, mock_fetch):
-        result = check({"id": "research:booking", "website": "https://www.facebook.com/DentalClinic"}, 0)
+        for site in ("https://www.facebook.com/DentalClinic", "https://www.tiktok.com/@hotel",
+                     "https://www.reddit.com/r/hoteltravel", "https://redd.it/story"):
+            result = check({"id": "research:booking", "website": site}, 0)
+            self.assertNotIn("social_profiles", result["signals"])
         mock_fetch.assert_not_called()
-        self.assertNotIn("social_profiles", result["signals"])
 
     def test_research_redirect_remains_on_website_even_if_site_links_platform(self):
         redirects = SameSiteWebsiteRedirects()

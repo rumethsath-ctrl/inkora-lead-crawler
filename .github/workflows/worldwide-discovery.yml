@@ -18,6 +18,7 @@ on:
       - 'continuous/extended_regions.*'
       - 'continuous/wikidata_countries.json'
       - 'continuous/test_worldwide.py'
+      - 'continuous/test_ireland_tourism_source.py'
 permissions:
   contents: read
 concurrency:

@@ -9,7 +9,7 @@ from urllib.parse import urljoin, urlsplit
 from site_structured_contacts import BUSINESS_TYPES, type_names, values
 
 
-MAX_PROFILES = 4
+MAX_PROFILES = 6
 MAX_NODES = 200
 SCHEMA = {"https://schema.org", "http://schema.org"}
 FACEBOOK_RESERVED = {
@@ -18,7 +18,8 @@ FACEBOOK_RESERVED = {
     "sharer", "stories", "videos", "watch",
 }
 INSTAGRAM_RESERVED = {"accounts", "about", "developer", "direct", "explore", "legal", "reel", "reels", "stories"}
-SOCIAL_DOMAINS = {"facebook.com", "instagram.com", "linkedin.com", "youtube.com", "youtu.be"}
+SOCIAL_DOMAINS = {"facebook.com", "instagram.com", "linkedin.com", "youtube.com", "youtu.be",
+                  "tiktok.com", "reddit.com", "redd.it"}
 
 
 class BusinessMetadata(HTMLParser):
@@ -79,6 +80,10 @@ def canonical_profile(value):
         return "linkedin", "https://www.linkedin.com" + path.casefold()
     if host == "youtube.com" and re.fullmatch(r"/(?:@[a-zA-Z0-9_.-]{3,30}|channel/UC[a-zA-Z0-9_-]{22})", path):
         return "youtube", "https://www.youtube.com" + path
+    if host == "tiktok.com" and re.fullmatch(r"/@[a-zA-Z0-9_][a-zA-Z0-9_.]{1,23}", path):
+        return "tiktok", "https://www.tiktok.com" + path.casefold()
+    if host in {"reddit.com", "old.reddit.com"} and re.fullmatch(r"/r/[a-zA-Z0-9_]{3,21}", path):
+        return "reddit", "https://www.reddit.com" + path.casefold()
     return None
 
 

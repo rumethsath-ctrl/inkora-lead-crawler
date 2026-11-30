@@ -20,6 +20,7 @@ from finland_company_source import finland_company_leads
 from france_source import france_leads
 from germany_source import germany_hospital_leads
 from germanic_source import germanic_leads
+from ireland_tourism_source import ireland_tourism_leads
 from netherlands_education_source import netherlands_education_leads
 from new_zealand_source import new_zealand_leads
 from norway_source import norway_leads
@@ -55,6 +56,7 @@ REGISTRIES = (
     ("france_datatourisme", "fr-datatourisme", "France DATAtourisme", datatourisme_leads, 14),
     ("netherlands_education", "nl-duo-schools", "Netherlands DUO School Directory", netherlands_education_leads, 30),
     ("peru_hospitality", "pe-mincetur-hospitality", "Peru MINCETUR Hospitality", peru_hospitality_leads, 30),
+    ("ireland_tourism", "ie-failte-ireland", "Ireland Fáilte Tourism", ireland_tourism_leads, 14),
 )
 
 

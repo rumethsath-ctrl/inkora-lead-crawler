@@ -73,6 +73,7 @@ INDUSTRY_BY_CATEGORY = {
 BLOCKED_WEBSITES = {
     "facebook.com", "fb.com", "instagram.com", "linkedin.com", "yelp.com",
     "maps.app.goo.gl", "goo.gl", "foursquare.com", "yellowpages.com", "tripadvisor.com",
+    "tiktok.com", "reddit.com", "redd.it", "youtube.com", "youtu.be",
 }
 ROLE_EMAIL_NAMES = {"contact", "hello", "info", "office", "reception", "sales", "support", "enquiries", "inquiries"}
 PLACE_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
