@@ -57,6 +57,7 @@ INDUSTRIES = {
     "accounting": ['["office"="accountant"]'],
     "hotel": ['["tourism"="hotel"]'],
     "spa": ['["leisure"="spa"]', '["shop"="massage"]'],
+    "restaurant": ['["amenity"="restaurant"]', '["amenity"="cafe"]', '["amenity"="fast_food"]'],
 }
 
 # city: (south, west, north, east, state or region, timezone)
@@ -505,3 +506,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

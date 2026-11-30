@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from oss_crawler import ALLOWED, RejectLeadRedirects
 
 PRIORITY = ("LK", "IN", "SG", "DE", "ZA", "JP", "FR", "NL", "NZ", "BR")
+RESTAURANT_SOURCE = "restaurant-overture"
 LEAD_FIELDS = ("business_name", "country", "city", "region", "industry", "website", "phone", "source_ref", "signals")
 REGISTRIES = (
     ("ted", "ted-procurement", "TED awards", ted_award_winners, 1),
@@ -56,6 +57,15 @@ def areas():
     first = {code: next((area for area in available if area.country == code), None) for code in PRIORITY}
     prioritized = [area for area in first.values() if area is not None]
     return tuple(prioritized + [area for area in available if area not in prioritized])
+
+
+def restaurant_areas():
+    """Keep every distinct baseline and extended footprint, including intake markets."""
+    unique = {}
+    for region in chain(world_regions(), extended_regions()):
+        area = Area(*region)
+        unique.setdefault((area.country, area.bbox), area)
+    return tuple(unique.values())
 
 
 def resume(path):
@@ -146,6 +156,14 @@ def sharded_source(state, key, regions, shard, shard_count, **options):
     return source
 
 
+def restaurant_source(state, shard, shard_count):
+    return sharded_source(
+        state, "restaurant_places", restaurant_areas(), shard, shard_count,
+        categories=ADDITIONAL_INDUSTRY_CATEGORIES["Restaurants & Cafés"],
+        page_size=100, timeout=50, use_index=True,
+    )
+
+
 def verify_saved(app, secret):
     opener = build_opener(RejectLeadRedirects())
     endpoint = app + "/api/agency/research-leads"
@@ -178,7 +196,8 @@ def verify_saved(app, secret):
             raise RuntimeError("The research page is still empty")
 
 
-def places(state, source, runs, deliver, persist, key="places", label="Overture"):
+def places(state, source, runs, deliver, persist, key="places", label="Overture",
+           source_name="worldwide-overture"):
     world = state.get(key, {})
     if world.get("queue") != source.queue_id:
         world = {"queue": source.queue_id, "next": 0, "positions": {}, "done": []}
@@ -208,7 +227,7 @@ def places(state, source, runs, deliver, persist, key="places", label="Overture"
         try:
             seed = json.dumps((source.queue_id, idx, position))
             rows, after, _ = source.fetch(seed)
-            counts = deliver("worldwide-overture", rows)
+            counts = deliver(source_name, rows)
             next_page = json.loads(after) if after else None
             if next_page and next_page[1] == idx:
                 world["positions"][str(idx)] = next_page[2]
@@ -259,6 +278,8 @@ def main():
     parser.add_argument("--areas", type=int, choices=range(1, 9), default=4)
     parser.add_argument("--extended-areas", type=int, choices=range(0, 13), default=2)
     parser.add_argument("--industry-areas", type=int, choices=range(0, 5), default=0)
+    parser.add_argument("--restaurant-areas", type=int, choices=range(0, 5), default=0,
+                        help="Restaurant-only pages per shard, with independent saved positions")
     parser.add_argument("--shard", type=int, choices=range(8), default=0)
     parser.add_argument("--shards", type=int, choices=range(1, 9), default=1)
     mode = parser.add_mutually_exclusive_group()
@@ -302,13 +323,16 @@ def main():
     extra_source = sharded_source(state, "expanded_places", extra_areas,
                                   args.shard, args.shards, page_size=100, timeout=50, use_index=True)
     totals = {"received": 0, "saved": 0, "inserted": 0, "updated": 0}
+    restaurant_totals = dict(totals)
 
     def deliver(name, rows):
         if args.dry_run:
             return {"saved": 0, "inserted": 0, "updated": 0}
         counts = publish(app, secret, name, rows)
-        for key, value in counts.items():
-            totals[key] = None if totals[key] is None or value is None else totals[key] + value
+        targets = (totals, restaurant_totals) if name == RESTAURANT_SOURCE else (totals,)
+        for target in targets:
+            for key, value in counts.items():
+                target[key] = None if target[key] is None or value is None else target[key] + value
         return counts
 
     def persist(current):
@@ -333,9 +357,19 @@ def main():
                                          page_size=100, timeout=50, use_index=True)
         results.append(places(state, industry_source, args.industry_areas, deliver, persist,
                               key="industry_places", label="Overture additional industries"))
+    if args.restaurant_areas:
+        restaurants = restaurant_source(state, args.shard, args.shards)
+        print(f"Restaurant queue: {len(restaurants.areas)} areas across "
+              f"{len({item.country for item in restaurants.areas})} markets", flush=True)
+        results.append(places(state, restaurants, args.restaurant_areas, deliver, persist,
+                              key="restaurant_places", label="Restaurants",
+                              source_name=RESTAURANT_SOURCE))
+        print(f"Restaurant totals: received={restaurant_totals['received']} "
+              f"{delivery_summary(restaurant_totals)}", flush=True)
     print(f"Collector totals: received={totals['received']} {delivery_summary(totals)}", flush=True)
     return int(any(attempted for attempted, _ in results) and not any(succeeded for _, succeeded in results))
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

@@ -1,12 +1,18 @@
+import io
 import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from extended_regions import extended_regions
 from overture_source import Area, OverturePlacesSource, OvertureQueryError, normalize, region_files
 from world_regions import _overlaps
-from worldwide import areas, places, publish, registry_pages, sharded_source
+from worldwide import (RESTAURANT_SOURCE, areas, main, places, publish, registry_pages,
+                       restaurant_areas, restaurant_source, sharded_source)
 
 
 class WorldwideTests(unittest.TestCase):
@@ -28,6 +34,90 @@ class WorldwideTests(unittest.TestCase):
                 region.country == item.country and _overlaps(region.bbox, item.bbox) for item in original
             ))
 
+    def test_restaurants_keep_baseline_and_extended_coverage_without_duplicate_footprints(self):
+        baseline = [
+            ("US", "Original label", (-77.1, 38.8, -77.0, 38.9)),
+            ("LK", "Colombo", (79.8, 6.8, 79.9, 6.9)),
+        ]
+        extra = [
+            ("US", "Alias for the same footprint", baseline[0][2]),
+            ("JP", "Tokyo", (139.7, 35.6, 139.8, 35.7)),
+            ("US", "An overlapping area with new edges", (-77.05, 38.85, -76.95, 38.95)),
+        ]
+        with patch("worldwide.world_regions", return_value=baseline), \
+                patch("worldwide.extended_regions", return_value=extra):
+            regions = restaurant_areas()
+        self.assertEqual(len(regions), 4)
+        self.assertEqual(regions[0].city, "Original label")
+        self.assertEqual({region.country for region in regions}, {"US", "LK", "JP"})
+        self.assertIn(Area(*extra[-1]), regions)
+
+    def test_restaurant_shards_cover_all_geography_with_food_categories_only(self):
+        regions = restaurant_areas()
+        self.assertTrue({"US", "GB", "CA", "AU", "AE"} <= {region.country for region in regions})
+        covered = []
+        for shard in range(4):
+            source = restaurant_source({}, shard, 4)
+            self.assertEqual(set(source.categories), {"restaurant", "cafe", "coffee_shop"})
+            covered.extend(source.areas)
+        self.assertCountEqual(covered, regions)
+        self.assertEqual(len(covered), len({(area.country, area.bbox) for area in covered}))
+
+    def test_restaurant_scan_resumes_its_page_without_changing_existing_queue_positions(self):
+        state = {
+            key: {"queue": key + "-fixture", "next": 7, "positions": {"3": "existing-page"}, "done": [2]}
+            for key in ("places", "expanded_places", "industry_places")
+        }
+        previous = deepcopy(state)
+        state["restaurant_places"] = {
+            "queue": "restaurant-fixture", "next": 0, "positions": {"0": "old-page"}, "done": [],
+        }
+        rows = [{"website": "https://restaurant.example.org"}]
+        source = SimpleNamespace(
+            queue_id="restaurant-fixture", areas=[SimpleNamespace(country="US")],
+            fetch=Mock(return_value=(rows, json.dumps(["restaurant-fixture", 0, "next-page"]), False)),
+        )
+        deliver = Mock(return_value={"received": 1, "saved": 1, "inserted": 0, "updated": 1})
+        with redirect_stdout(io.StringIO()):
+            result = places(state, source, 1, deliver, Mock(), key="restaurant_places",
+                            label="Restaurants", source_name=RESTAURANT_SOURCE)
+        self.assertEqual(result, (1, 1))
+        self.assertEqual(json.loads(source.fetch.call_args.args[0]), ["restaurant-fixture", 0, "old-page"])
+        self.assertEqual(state["restaurant_places"]["positions"], {"0": "next-page"})
+        self.assertEqual({key: state[key] for key in previous}, previous)
+        deliver.assert_called_once_with(RESTAURANT_SOURCE, rows)
+
+    def test_restaurant_totals_count_acknowledged_inserts_and_updates_separately(self):
+        acknowledgments = [
+            {"received": 4, "saved": 3, "inserted": 2, "updated": 1},
+            {"received": 2, "saved": 1, "inserted": 0, "updated": 1},
+            {"received": 3, "saved": 2, "inserted": 1, "updated": 1},
+        ]
+
+        def collect(_state, _source, _runs, deliver, _persist, **options):
+            if options.get("key") == "restaurant_places":
+                self.assertEqual(options["source_name"], RESTAURANT_SOURCE)
+                deliver(options["source_name"], [{}] * 2)
+                deliver(options["source_name"], [{}] * 3)
+            else:
+                deliver("worldwide-overture", [{}] * 4)
+            return 1, 1
+
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("sys.argv", ["worldwide.py", "--state", str(Path(directory) / "state.json"),
+                                   "--areas", "1", "--extended-areas", "0", "--restaurant-areas", "2"]), \
+                patch.dict("os.environ", {"VERCEL_APP_URL": "https://app.example.org",
+                                           "WEBHOOK_SECRET": "local-test-fixture-only"}), \
+                patch("worldwide.registry_pages", return_value=(0, 0)), \
+                patch("worldwide.places", side_effect=collect), \
+                patch("worldwide.publish", side_effect=acknowledgments) as publisher, \
+                redirect_stdout(output):
+            self.assertEqual(main(), 0)
+        self.assertEqual(publisher.call_count, 3)
+        self.assertIn("Restaurant totals: received=5 saved=3 new=1 updated=2", output.getvalue())
+        self.assertIn("Collector totals: received=9 saved=6 new=3 updated=3", output.getvalue())
+
     def test_index_accepts_only_the_dated_official_place_assets(self):
         area = Area("LK", "Colombo", (79.8, 6.8, 79.9, 7))
         db = Mock()
@@ -48,6 +138,7 @@ class WorldwideTests(unittest.TestCase):
         )
         deliver = Mock(side_effect=[RuntimeError("retry"), {"saved": 0}])
         self.assertEqual(places(state, source, 2, deliver, Mock()), (2, 1))
+        self.assertEqual(deliver.call_args_list[0].args[0], "worldwide-overture")
         self.assertEqual(state["places"]["positions"], {})
         self.assertEqual(state["places"]["done"], [1])
 
@@ -125,3 +216,4 @@ class WorldwideTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

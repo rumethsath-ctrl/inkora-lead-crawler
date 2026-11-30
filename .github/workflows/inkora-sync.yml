@@ -1,29 +1,94 @@
 # File: .github/workflows/inkora-sync.yml
-# Every 3 hours: asks the Inkorareceptionist app to send due outreach emails, read replies and send client alerts.
+# Every 30 minutes: process replies before due outreach, then send client alerts.
+# Separate requests give each job its own serverless execution budget.
 # Repository secrets needed:  VERCEL_APP_URL  and  WEBHOOK_SECRET
 name: Inkora sync
 on:
   workflow_dispatch:
   schedule:
-    - cron: "37 */3 * * *"
+    - cron: "11,41 * * * *"
 concurrency:
   group: inkora-sync
-  cancel-in-progress: true
+  cancel-in-progress: false
 permissions: {}
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
-      - name: Run outreach, inbox and alerts
+      - name: Read inbox, run eligible outreach and send alerts
         env:
           VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
         run: |
-          if [ -z "$VERCEL_APP_URL" ] || [ -z "$WEBHOOK_SECRET" ]; then
-            echo "::error::Add the repository secrets VERCEL_APP_URL and WEBHOOK_SECRET."
-            exit 1
-          fi
-          code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=outreach,inbox,alerts")
-          echo "HTTP $code"; head -c 800 answer.json; echo
-          test "$code" = "200"
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import urlsplit
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          app = os.getenv('VERCEL_APP_URL', '').strip().rstrip('/')
+          secret = os.getenv('WEBHOOK_SECRET', '').strip()
+          parsed = urlsplit(app)
+          if (not secret or parsed.scheme != 'https' or not parsed.hostname
+                  or parsed.username or parsed.password or parsed.query or parsed.fragment):
+              raise SystemExit('Set VERCEL_APP_URL to the HTTPS app URL and configure WEBHOOK_SECRET.')
+
+          opener = build_opener(NoRedirect())
+          failed = False
+
+          def run_job(name):
+              global failed
+              request = Request(app + '/api/cron/run?jobs=' + name, headers={
+                  'X-Inkora-Secret': secret, 'Accept': 'application/json',
+              })
+              try:
+                  with opener.open(request, timeout=75) as response:
+                      body = response.read(65_537)
+                  if len(body) > 65_536:
+                      raise ValueError('oversized_response')
+                  payload = json.loads(body)
+                  result = payload.get('results', {}).get(name) if isinstance(payload, dict) else None
+                  if payload.get('ok') is not True or not isinstance(result, dict):
+                      raise ValueError('unexpected_response')
+              except (HTTPError, URLError, TimeoutError, OSError, ValueError, AttributeError):
+                  failed = True
+                  print('::error::' + name + ' request failed; no automatic retry was made.')
+                  return None
+
+              # Log aggregate results only; inbox content and credentials stay out of logs.
+              summary = {'job': name, 'ok': result.get('ok') is True}
+              for field in ('read', 'complete', 'remaining', 'sent', 'failed', 'notified', 'skipped'):
+                  value = result.get(field)
+                  if type(value) in (int, bool):
+                      summary[field] = value
+                  elif field == 'skipped' and isinstance(value, str) and re.fullmatch(r'[a-z0-9_]{1,80}', value):
+                      summary[field] = value
+              print(json.dumps(summary, sort_keys=True))
+              if result.get('ok') is not True:
+                  failed = True
+                  print('::error::' + name + ' did not complete successfully.')
+                  return None
+              return result
+
+          inbox = run_job('inbox')
+          inbox_ready = (inbox is not None and not inbox.get('skipped')
+                         and type(inbox.get('read')) is int and inbox['read'] >= 0
+                         and (inbox.get('complete') is True if 'complete' in inbox else inbox['read'] < 20))
+          if inbox_ready:
+              run_job('outreach')
+          else:
+              # Missing IMAP, an incomplete batch or a failed poll cannot permit follow-ups.
+              print(json.dumps({'job': 'outreach', 'requested': False, 'reason': 'inbox_not_complete'}))
+
+          # Keep service alerts independent of inbox/outreach failures.
+          run_job('alerts')
+          raise SystemExit(1 if failed else 0)
+          PY
+
