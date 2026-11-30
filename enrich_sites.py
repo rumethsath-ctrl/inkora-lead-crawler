@@ -98,18 +98,8 @@ def local_contact_pages(page: str, website: str) -> list[str]:
         if slug.casefold() == "index" and len(segments) > 1:
             slug = segments[-2]
         names = {label, aria_label, page_name(slug)}
-        url = target._replace(path=quote(target.path, safe="/%:@!        if not {label, aria_label, page_name(slug)} & CONTACT_PAGE_NAMES:
-            continue
-        url = target._replace(fragment="").geturl()
-        if url != base._replace(fragment="").geturl():
-            urls.append(url)
-    return list(dict.fromkeys(urls))'()*+,;="),
-                              query=quote(target.query, safe="/%?:@!        if not {label, aria_label, page_name(slug)} & CONTACT_PAGE_NAMES:
-            continue
-        url = target._replace(fragment="").geturl()
-        if url != base._replace(fragment="").geturl():
-            urls.append(url)
-    return list(dict.fromkeys(urls))'()*+,;="),
+        url = target._replace(path=quote(target.path, safe="/%:@!$&'()*+,;="),
+                              query=quote(target.query, safe="/%?:@!$&'()*+,;="),
                               fragment="").geturl()
         if url == base._replace(fragment="").geturl():
             continue
