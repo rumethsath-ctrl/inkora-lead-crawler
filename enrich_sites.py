@@ -132,6 +132,18 @@ def main() -> int:
             if not isinstance(batch, dict) or batch.get("ok") is False:
                 raise ValueError("website queue unavailable")
             sites = batch.get("sites") or []
+            backlog = batch.get("research_backlog")
+            if isinstance(backlog, dict):
+                summary = []
+                for key in ("scanned", "recorded", "checked", "promoted", "existing", "missing_originals", "failed", "held_released"):
+                    value = backlog.get(key)
+                    if type(value) is int and value >= 0:
+                        summary.append(f"{key}={value}")
+                for key in ("backfill_complete", "pending", "deferred"):
+                    if type(backlog.get(key)) is bool:
+                        summary.append(f"{key}={str(backlog[key]).lower()}")
+                if summary:
+                    log("research backlog: " + " ".join(summary))
         except Exception as err:
             log(f"could not get websites: {err}")
             return 1
@@ -145,8 +157,10 @@ def main() -> int:
                 log("research backlog is still being scanned; continuing without sending email")
                 time.sleep(min(3, max(0, args.minutes * 60 - (time.time() - started))))
                 continue
-            if type(batch.get("research_deferred")) is int and batch["research_deferred"] > 0:
-                log(f"no websites left to check now; {batch['research_deferred']} research backlog items retained for retry")
+            deferred = batch.get("research_deferred")
+            if deferred is True or (type(deferred) is int and deferred > 0):
+                count = str(deferred) + " " if type(deferred) is int else ""
+                log(f"no websites left to check now; {count}research backlog items retained for retry")
                 break
             log("no websites left to check")
             break
@@ -167,6 +181,9 @@ def main() -> int:
                 log(f"could not save results: {err}")
         total += len(items)
         log(f"checked {total} websites, {found} new emails so far ({(time.time() - started) / 60:.1f} min)")
+        if batch.get("research_available") is False:
+            log("returned websites were processed; research backlog remains unavailable and retained for retry")
+            return 1
     log(f"done: {total} websites checked, {found} new emails")
     return 0
 

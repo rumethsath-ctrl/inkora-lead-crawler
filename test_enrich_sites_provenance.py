@@ -91,16 +91,35 @@ class EmailSourceTests(unittest.TestCase):
         self.assertNotIn('no websites left to check', [call.args[0] for call in logger.call_args_list])
 
     def test_future_backoff_stops_the_current_chain_without_losing_retained_work(self):
-        with patch('sys.argv', ['enrich_sites.py', '--minutes', '1']), \
+        for deferred, label in [(3, '3 '), (True, '')]:
+            with self.subTest(deferred=deferred), patch('sys.argv', ['enrich_sites.py', '--minutes', '1']), \
+                    patch.dict('os.environ', {'WEBHOOK_SECRET': 'local-fixture'}), \
+                    patch('enrich_sites.call', return_value={'ok': True, 'sites': [], 'research_pending': False,
+                                                            'research_deferred': deferred}) as caller, \
+                    patch('enrich_sites.time.sleep') as sleep, patch('enrich_sites.log') as logger:
+                self.assertEqual(main(), 0)
+            self.assertEqual(caller.call_count, 1)
+            sleep.assert_not_called()
+            self.assertIn('no websites left to check now; ' + label + 'research backlog items retained for retry',
+                          [call.args[0] for call in logger.call_args_list])
+
+    def test_partial_backlog_failure_processes_returned_sites_but_preserves_failure_status(self):
+        replies = [
+            {'ok': True, 'sites': [{'id': 'research:queued', 'website': 'https://bistro.fr'}],
+             'research_available': False, 'research_backlog': {'scanned': 100, 'promoted': 1, 'failed': 1,
+                                                             'pending': True, 'email': 'private@example.org'}},
+            {'ok': True, 'found': 1},
+        ]
+        with patch('sys.argv', ['enrich_sites.py', '--minutes', '1', '--workers', '1']), \
                 patch.dict('os.environ', {'WEBHOOK_SECRET': 'local-fixture'}), \
-                patch('enrich_sites.call', return_value={'ok': True, 'sites': [], 'research_pending': False,
-                                                        'research_deferred': 3}) as caller, \
-                patch('enrich_sites.time.sleep') as sleep, patch('enrich_sites.log') as logger:
-            self.assertEqual(main(), 0)
-        self.assertEqual(caller.call_count, 1)
-        sleep.assert_not_called()
-        self.assertIn('no websites left to check now; 3 research backlog items retained for retry',
-                      [call.args[0] for call in logger.call_args_list])
+                patch('enrich_sites.call', side_effect=replies) as caller, \
+                patch('enrich_sites.check', return_value={'id': 'research:queued', 'email': 'hello@bistro.fr'}), \
+                patch('enrich_sites.log') as logger:
+            self.assertEqual(main(), 1)
+        self.assertEqual(caller.call_count, 2)
+        messages = '\n'.join(call.args[0] for call in logger.call_args_list)
+        self.assertIn('research backlog: scanned=100 promoted=1 failed=1 pending=true', messages)
+        self.assertNotIn('private@example.org', messages)
 
 
 if __name__ == '__main__':
