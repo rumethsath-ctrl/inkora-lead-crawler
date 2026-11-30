@@ -22,11 +22,14 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from urllib.parse import quote, unquote, urljoin, urlparse, urlsplit
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from oss_crawler import APP_DEFAULT, EMAIL_RE, UA, fetch, log, pick_email
 from site_structured_contacts import find_structured_contact
 
+QUEUE_TIMEOUT = 90
+QUEUE_RETRY_DELAY = 5
 PAGES = ("/contact", "/contact-us", "/about", "/about-us", "/team", "/our-team", "/staff", "/meet-the-team")
 CF_EMAIL = re.compile(r'data-cfemail="([0-9a-fA-F]{6,200})"')
 LD_EMAIL = re.compile(r'"email"\s*:\s*"(?:mailto:)?([^"\s]{3,120})"', re.I)
@@ -187,8 +190,21 @@ def call(app: str, secret: str, method: str, body: dict | None = None, query: st
     data = json.dumps(body).encode() if body is not None else None
     req = Request(app.rstrip("/") + "/api/agency/sites" + query, data=data, method=method,
                   headers={"X-Inkora-Secret": secret, "Content-Type": "application/json", "User-Agent": UA})
-    with urlopen(req, timeout=90) as res:
+    with urlopen(req, timeout=QUEUE_TIMEOUT) as res:
         return json.loads(res.read() or b"{}")
+
+
+def get_site_batch(app: str, secret: str, limit: int, deadline: float) -> dict:
+    query = f"?limit={limit}"
+    try:
+        return call(app, secret, "GET", query=query)
+    except HTTPError as error:
+        if error.code not in (502, 503, 504) or time.time() + QUEUE_RETRY_DELAY + QUEUE_TIMEOUT >= deadline:
+            raise
+        # The server retains temporarily claimed websites for its existing lease recovery.
+        log(f"website queue returned HTTP {error.code}; retrying once")
+        time.sleep(QUEUE_RETRY_DELAY)
+        return call(app, secret, "GET", query=query)
 
 
 def main() -> int:
@@ -204,9 +220,10 @@ def main() -> int:
         log("WEBHOOK_SECRET is missing")
         return 1
     started, total, found = time.time(), 0, 0
-    while (time.time() - started) / 60 < args.minutes:
+    deadline = started + args.minutes * 60
+    while time.time() < deadline:
         try:
-            batch = call(app, secret, "GET", query=f"?limit={args.batch}")
+            batch = get_site_batch(app, secret, args.batch, deadline)
             if not isinstance(batch, dict) or batch.get("ok") is False:
                 raise ValueError("website queue unavailable")
             sites = batch.get("sites") or []

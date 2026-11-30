@@ -1,8 +1,39 @@
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
-from enrich_sites import check, find_page_email, local_contact_pages
+from enrich_sites import check, find_page_email, get_site_batch, local_contact_pages
 from site_structured_contacts import find_structured_contact
+
+
+@patch("enrich_sites.log")
+@patch("enrich_sites.time.time", return_value=100)
+@patch("enrich_sites.time.sleep")
+@patch("enrich_sites.call")
+class WebsiteQueueRetryTests(unittest.TestCase):
+    def test_retries_gateway_timeout_once(self, request, sleep, clock, log):
+        failure = HTTPError("https://example.org/api/agency/sites", 504, "Gateway timeout", None, None)
+        request.side_effect = [failure, {"sites": []}]
+        self.assertEqual(get_site_batch("https://example.org", "test-secret", 100, 300), {"sites": []})
+        self.assertEqual(request.call_count, 2)
+        self.assertTrue(all(attempt.args[2] == "GET" for attempt in request.call_args_list))
+        sleep.assert_called_once_with(5)
+
+    def test_stops_after_second_gateway_timeout(self, request, sleep, clock, log):
+        request.side_effect = HTTPError("https://example.org/api/agency/sites", 504, "Gateway timeout", None, None)
+        with self.assertRaises(HTTPError):
+            get_site_batch("https://example.org", "test-secret", 100, 300)
+        self.assertEqual(request.call_count, 2)
+
+    def test_skips_retry_for_authorization_or_insufficient_budget(self, request, sleep, clock, log):
+        for code, deadline in ((401, 300), (504, 190)):
+            with self.subTest(code=code, deadline=deadline):
+                request.reset_mock()
+                request.side_effect = HTTPError("https://example.org/api/agency/sites", code, "Request failed", None, None)
+                with self.assertRaises(HTTPError):
+                    get_site_batch("https://example.org", "test-secret", 100, deadline)
+                request.assert_called_once()
+        sleep.assert_not_called()
 
 
 class WebsiteFinderTests(unittest.TestCase):
