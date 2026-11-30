@@ -18,11 +18,13 @@ import os
 import re
 import sys
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urljoin, urlparse
+from html.parser import HTMLParser
+from urllib.parse import quote, unquote, urljoin, urlparse, urlsplit
 from urllib.request import Request, urlopen
 
-from oss_crawler import APP_DEFAULT, CONTACT_LINK, EMAIL_RE, UA, fetch, log, pick_email
+from oss_crawler import APP_DEFAULT, EMAIL_RE, UA, fetch, log, pick_email
 from site_structured_contacts import find_structured_contact
 
 PAGES = ("/contact", "/contact-us", "/about", "/about-us", "/team", "/our-team", "/staff", "/meet-the-team")
@@ -30,6 +32,85 @@ CF_EMAIL = re.compile(r'data-cfemail="([0-9a-fA-F]{6,200})"')
 LD_EMAIL = re.compile(r'"email"\s*:\s*"(?:mailto:)?([^"\s]{3,120})"', re.I)
 MAILTO = re.compile(r'mailto:([^"\'?\s>]{3,120})', re.I)
 OBFUSCATED = re.compile(r"([A-Z0-9._%+-]{1,64})\s*(?:\[at\]|\(at\)|\s+at\s+)\s*([A-Z0-9-]{1,63})\s*(?:\[dot\]|\(dot\)|\s+dot\s+)\s*([A-Z]{2,24})", re.I)
+
+
+def page_name(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", value.casefold())
+    return " ".join("".join(c for c in normalized if not unicodedata.combining(c))
+                    .replace("-", " ").replace("_", " ").split())
+
+
+CONTACT_PAGE_NAMES = frozenset(page_name(name) for name in (
+    "contact", "contact us", "get in touch", "contacto", "contáctanos", "contato", "fale conosco",
+    "contactez-nous", "nous contacter", "kontakt", "kontaktieren sie uns", "neem contact op",
+    "contatti", "contattaci", "iletişim", "bize ulaşın", "επικοινωνία", "kontakt z nami",
+    "контакты", "связаться с нами", "контакти", "تواصل معنا", "اتصل بنا", "お問い合わせ",
+    "お問合せ", "联系我们", "聯絡我們", "聯繫我們", "联络我们", "연락처", "문의하기",
+    "liên hệ", "hubungi kami", "ติดต่อเรา", "संपर्क", "हमसे संपर्क करें", "যোগাযোগ",
+))
+
+
+class ContactPageLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+        self.href = None
+        self.label = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            attributes = dict(attrs)
+            self.href = attributes.get("href")
+            self.label = [attributes.get("aria-label") or ""]
+
+    def handle_data(self, data):
+        if self.href is not None:
+            self.label.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.href is not None:
+            self.links.append((self.href, page_name("".join(self.label[1:])), page_name(self.label[0])))
+            self.href = None
+            self.label = []
+
+
+def local_contact_pages(page: str, website: str) -> list[str]:
+    parser = ContactPageLinks()
+    try:
+        parser.feed(page)
+    except (AssertionError, ValueError):
+        pass  # Preserve collected links and let the fixed path fallback continue.
+    base = urlsplit(website)
+    host = (base.hostname or "").rstrip(".").removeprefix("www.")
+    contact = []
+    about = []
+    for href, label, aria_label in parser.links:
+        try:
+            target = urlsplit(urljoin(website, href))
+            target_host = (target.hostname or "").rstrip(".").removeprefix("www.")
+            if target.scheme not in ("http", "https") or target_host != host or not host:
+                continue
+            if target.username is not None or target.password is not None:
+                continue
+            if target.port not in (None, 443 if target.scheme == "https" else 80):
+                continue
+        except ValueError:
+            continue
+        segments = [part for part in unquote(target.path).split("/") if part]
+        slug = re.sub(r"\.(?:html?|php|aspx?)$", "", segments[-1] if segments else "", flags=re.I)
+        if slug.casefold() == "index" and len(segments) > 1:
+            slug = segments[-2]
+        names = {label, aria_label, page_name(slug)}
+        url = target._replace(path=quote(target.path, safe="/%:@!$&'()*+,;="),
+                              query=quote(target.query, safe="/%?:@!$&'()*+,;="),
+                              fragment="").geturl()
+        if url == base._replace(fragment="").geturl():
+            continue
+        if names & CONTACT_PAGE_NAMES or re.search(r"\b(?:contact|get in touch)\b", label):
+            contact.append(url)
+        elif names & {"about", "about us"} or re.search(r"\babout\b", label):
+            about.append(url)
+    return list(dict.fromkeys(contact + about))
 
 
 def cf_decode(hexstr: str) -> str:
@@ -76,11 +157,8 @@ def check(site: dict, pause: float) -> dict:
     email, email_method = find_page_email(html, website, domain) if html else (None, None)
     email_source_url = website if email else None
     if not email and html:
-        targets = []
-        m = CONTACT_LINK.search(html)
-        if m:
-            targets.append(urljoin(website, m.group(1)))
-        targets += [urljoin(website, p) for p in PAGES]
+        targets = local_contact_pages(html, website)
+        targets.extend(urljoin(website, path) for path in PAGES)
         seen = set()
         for url in targets:
             if url in seen or len(seen) >= 4:

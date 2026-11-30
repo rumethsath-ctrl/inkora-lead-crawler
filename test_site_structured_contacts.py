@@ -1,11 +1,53 @@
 import unittest
 from unittest.mock import patch
 
-from enrich_sites import find_page_email
+from enrich_sites import check, find_page_email, local_contact_pages
 from site_structured_contacts import find_structured_contact
 
 
 class WebsiteFinderTests(unittest.TestCase):
+    def test_local_contact_links_include_non_english_navigation(self):
+        page = """<a href="/es/ayuda" aria-label="Reach our office"><span>Contáctanos</span></a>
+        <a href="/de/kontakt/index.html">Mail</a>
+        <a href="/ar/office" aria-label="اتصل بنا"><span>✉</span></a>
+        <a href="/ja/お問い合わせ">Mail</a>
+        <a href="/de/kontakt/index.html#open">Kontakt</a>"""
+        self.assertEqual(local_contact_pages(page, "https://firm.example.org/"), [
+            "https://firm.example.org/es/ayuda",
+            "https://firm.example.org/de/kontakt/index.html",
+            "https://firm.example.org/ar/office",
+            "https://firm.example.org/ja/%E3%81%8A%E5%95%8F%E3%81%84%E5%90%88%E3%82%8F%E3%81%9B",
+        ])
+
+    def test_contact_links_refuse_unrelated_hosts_and_non_web_links(self):
+        page = """<a href="//other.example.org/kontakt">Kontakt</a>
+        <a href="https://firm.example.org:444/kontakt">Kontakt</a>
+        <a href="https://user@firm.example.org/kontakt">Kontakt</a>
+        <a href="tel:+123">Contacto</a><a href="#contact">Contact</a>
+        <a href="https://www.firm.example.org/contato">Fale conosco</a>"""
+        self.assertEqual(
+            local_contact_pages(page, "https://firm.example.org/"),
+            ["https://www.firm.example.org/contato"],
+        )
+
+    def test_malformed_markup_keeps_prior_links_and_preserves_english_phrases(self):
+        page = '<a href="/reach-us">How to contact our dentists</a><![bad]>'
+        self.assertEqual(local_contact_pages(page, "https://firm.example.org/"),
+                         ["https://firm.example.org/reach-us"])
+
+    @patch("enrich_sites.fetch")
+    def test_check_records_the_published_address_and_local_source_url(self, mock_fetch):
+        website = "https://firm.example.org/"
+        contact_url = website + "pt/contato"
+        mock_fetch.side_effect = [
+            '<a href="/pt/contato"><span>Fale conosco</span></a>',
+            '<a href="mailto:office@firm.example.org">Office</a>',
+        ]
+        result = check({"id": "firm", "website": website}, 0)
+        self.assertEqual(result["email"], "office@firm.example.org")
+        self.assertEqual(result["signals"]["email_source_url"], contact_url)
+        self.assertEqual([call.args[0] for call in mock_fetch.call_args_list], [website, contact_url])
+
     def test_json_ld_organization_contact(self):
         page = """<script type="application/ld+json">
             {"@context":"https://schema.org","@graph":[
