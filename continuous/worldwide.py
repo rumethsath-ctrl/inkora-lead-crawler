@@ -24,6 +24,7 @@ from netherlands_education_source import netherlands_education_leads
 from new_zealand_source import new_zealand_leads
 from norway_source import norway_leads
 from overture_source import ADDITIONAL_INDUSTRY_CATEGORIES, Area, OverturePlacesSource, OvertureQueryError
+from peru_hospitality_source import peru_hospitality_leads
 from ror_source import ror_leads
 from singapore_childcare_source import singapore_childcare_leads
 from wikidata_source import wikidata_leads
@@ -53,6 +54,7 @@ REGISTRIES = (
     ("finland_prh", "fi-prh-companies", "Finland PRH Trade Register", finland_company_leads, 14),
     ("france_datatourisme", "fr-datatourisme", "France DATAtourisme", datatourisme_leads, 14),
     ("netherlands_education", "nl-duo-schools", "Netherlands DUO School Directory", netherlands_education_leads, 30),
+    ("peru_hospitality", "pe-mincetur-hospitality", "Peru MINCETUR Hospitality", peru_hospitality_leads, 30),
 )
 
 
