@@ -14,6 +14,7 @@ from additional_regions_source import additional_region_leads
 from americas_source import americas_leads
 from asia_source import asia_leads
 from australia_source import australia_leads
+from datatourisme_source import datatourisme_leads
 from extended_regions import extended_regions
 from finland_company_source import finland_company_leads
 from france_source import france_leads
@@ -49,6 +50,7 @@ REGISTRIES = (
     ("valencia_tourism", "valencia-tourism", "Spain Valencia Tourism", additional_region_leads, 30),
     ("singapore_childcare", "sg-ecda-centres", "Singapore ECDA Centres", singapore_childcare_leads, 7),
     ("finland_prh", "fi-prh-companies", "Finland PRH Trade Register", finland_company_leads, 14),
+    ("france_datatourisme", "fr-datatourisme", "France DATAtourisme", datatourisme_leads, 14),
 )
 
 
@@ -385,4 +387,3 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
