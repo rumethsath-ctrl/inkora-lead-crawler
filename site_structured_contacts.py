@@ -44,11 +44,46 @@ def organization_emails(node):
                     yield from values(contact_fields.get("email"))
 
 
+def rdfa_organization_emails(nodes):
+    nodes = [node for node in nodes[:1000] if isinstance(node, dict)]
+    by_id = {node["@id"]: node for node in nodes if isinstance(node.get("@id"), str)}
+    prefixes = ("https://schema.org/", "http://schema.org/")
+
+    def schema_values(node, name):
+        for prefix in prefixes:
+            yield from values(node.get(prefix + name))
+
+    for node in nodes:
+        types = {
+            value.rsplit("/", 1)[-1].casefold()
+            for value in values(node.get("@type"))
+            if isinstance(value, str) and value.startswith(prefixes)
+        }
+        if not types & BUSINESS_TYPES:
+            continue
+        for value in schema_values(node, "email"):
+            if isinstance(value, dict):
+                yield value.get("@value") or value.get("@id")
+        for value in schema_values(node, "contactPoint"):
+            contact_id = value.get("@id") if isinstance(value, dict) else None
+            contact = by_id.get(contact_id) if isinstance(contact_id, str) else None
+            if not contact or not any(
+                prefix + "ContactPoint" in values(contact.get("@type")) for prefix in prefixes
+            ):
+                continue
+            for email in schema_values(contact, "email"):
+                if isinstance(email, dict):
+                    yield email.get("@value") or email.get("@id")
+
+
 def structured_contacts(page, url):
     """Yield addresses from business nodes only, together with the published syntax."""
     from extruct import extract
 
-    extracted = extract(page, base_url=url, syntaxes=["json-ld", "microdata"], errors="ignore")
+    syntaxes = ["json-ld", "microdata"]
+    if re.search(r"\btypeof\s*=", page, re.I):
+        syntaxes.append("rdfa")
+    extracted = extract(page, base_url=url, syntaxes=syntaxes, errors="ignore")
     for syntax in ("json-ld", "microdata"):
         pending = list(extracted.get(syntax, []))
         for _ in range(1000):
@@ -67,6 +102,10 @@ def structured_contacts(page, url):
             for key in ("mainEntity", "publisher"):
                 if key in node:
                     pending.extend(values(node[key]))
+
+    for address in rdfa_organization_emails(extracted.get("rdfa", [])):
+        if isinstance(address, str):
+            yield html.unescape(unquote(address)).strip().casefold().removeprefix("mailto:"), "rdfa"
 
 
 def find_structured_contact(page, url, domain):
