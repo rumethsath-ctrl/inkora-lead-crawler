@@ -74,6 +74,7 @@ def check(site: dict, pause: float) -> dict:
     except Exception:
         html = ""
     email, email_method = find_page_email(html, website, domain) if html else (None, None)
+    email_source_url = website if email else None
     if not email and html:
         targets = []
         m = CONTACT_LINK.search(html)
@@ -92,6 +93,7 @@ def check(site: dict, pause: float) -> dict:
             html += page
             email, email_method = find_page_email(page, url, domain)
             if email:
+                email_source_url = url
                 break
     booking = bool(re.search(r"book (now|online|an appointment)|online booking|schedule (an )?appointment|calendly|zocdoc|fresha|booksy", html, re.I))
     chat = bool(re.search(r"intercom|drift\.com|tawk\.to|livechat|zendesk|crisp\.chat|tidio|hubspot", html, re.I))
@@ -100,7 +102,7 @@ def check(site: dict, pause: float) -> dict:
     time.sleep(pause)
     return {"id": site["id"], "email": email, "score": score,
             "signals": {"has_chat_widget": chat, "has_online_booking": booking, "mentions_after_hours": after_hours, "website_reachable": bool(html),
-                        **({"email_source_method": email_method} if email_method else {})}}
+                        **({"email_source_method": email_method, "email_source_url": email_source_url} if email_method else {})}}
 
 
 def call(app: str, secret: str, method: str, body: dict | None = None, query: str = "") -> dict:
