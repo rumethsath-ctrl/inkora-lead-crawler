@@ -2,7 +2,7 @@ name: Test website lead finder
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'test/rdfa-email-finder']
     paths:
       - '.github/workflows/test-site-finder.yml'
       - 'site_structured_contacts.py'
