@@ -1,9 +1,14 @@
+import json
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import Request
 
 from enrich_sites import check, find_page_email, get_site_batch, local_contact_pages
 from site_structured_contacts import find_structured_contact
+from site_social_profiles import business_social_profiles
+from oss_crawler import SameSiteWebsiteRedirects
 
 
 @patch("enrich_sites.log")
@@ -155,6 +160,82 @@ class WebsiteFinderTests(unittest.TestCase):
             find_structured_contact(page, "https://wrong.example.org/contact", "firm.example.org"),
             (None, None),
         )
+
+
+
+class BusinessSocialProfilesTests(unittest.TestCase):
+    @staticmethod
+    def page(nodes):
+        return '<script type="application/ld+json">' + json.dumps({
+            "@context": "https://schema.org",
+            "@graph": nodes,
+        }) + '</script>'
+
+    def test_extracts_only_the_site_organizations_channels_with_page_evidence(self):
+        site = "https://www.dental.example.org/contact"
+        html = self.page([
+            {"@type": "Person", "url": site, "sameAs": "https://www.instagram.com/person"},
+            {"@type": "Organization", "url": "https://thirdparty.example.org/", "sameAs": "https://www.instagram.com/thirdparty"},
+            {"@type": "Dentist", "@id": "#clinic", "sameAs": [
+                "https://www.facebook.com/DentalClinic/?tracking=1",
+                {"@id": "https://instagram.com/Dental_Clinic"},
+                "https://www.linkedin.com/in/doctor",
+                "https://www.linkedin.com/company/Dental-Clinic/#about",
+                "https://www.youtube.com/channel/UCA123456789012345678901",
+                "https://www.instagram.com/second",
+            ]},
+        ])
+        self.assertEqual(business_social_profiles(html, site), [
+            {"platform": "facebook", "url": "https://www.facebook.com/dentalclinic", "source_url": site},
+            {"platform": "instagram", "url": "https://www.instagram.com/dental_clinic", "source_url": site},
+            {"platform": "linkedin", "url": "https://www.linkedin.com/company/dental-clinic", "source_url": site},
+            {"platform": "youtube", "url": "https://www.youtube.com/channel/UCA123456789012345678901", "source_url": site},
+        ])
+
+    def test_refuses_shares_posts_and_unrelated_links(self):
+        site = "https://dental.example.org/"
+        html = self.page([{"@type": "Corporation", "url": site, "sameAs": [
+            "https://www.facebook.com/sharer",
+            "https://www.facebook.com/profile.php?id=1",
+            "https://www.facebook.com@lookalike.example.org/dental",
+            "https://www.instagram.com/p/x",
+            "https://www.linkedin.com/company/dental/jobs",
+            "https://www.youtube.com/watch?v=dental",
+        ]}])
+        html += '<a href="https://www.instagram.com/person">Staff</a>'
+        self.assertEqual(business_social_profiles(html, site), [])
+        self.assertEqual(business_social_profiles(html, "https://www.instagram.com/dental"), [])
+
+    @patch("enrich_sites.fetch")
+    def test_uses_only_existing_website_requests_and_adds_evidence_without_email(self, mock_fetch):
+        site = "https://dental.example.org/"
+        mock_fetch.side_effect = [
+            self.page([{"@type": "Organization", "url": site, "sameAs": "https://www.youtube.com/@DentalClinic"}]),
+            "", "", "", "",
+        ]
+        result = check({"id": "research:booking", "website": site}, 0)
+        self.assertEqual(result["email"], None)
+        self.assertEqual(result["signals"]["social_profiles"], [
+            {"platform": "youtube", "url": "https://www.youtube.com/@DentalClinic", "source_url": site},
+        ])
+        self.assertEqual(len(mock_fetch.call_args_list), 5)
+        self.assertTrue(all(urlsplit(call.args[0]).hostname == "dental.example.org" and call.kwargs["same_site"]
+                            for call in mock_fetch.call_args_list))
+
+    @patch("enrich_sites.fetch")
+    def test_research_will_not_fetch_direct_social_urls(self, mock_fetch):
+        result = check({"id": "research:booking", "website": "https://www.facebook.com/DentalClinic"}, 0)
+        mock_fetch.assert_not_called()
+        self.assertNotIn("social_profiles", result["signals"])
+
+    def test_research_redirect_remains_on_website_even_if_site_links_platform(self):
+        redirects = SameSiteWebsiteRedirects()
+        request = Request("http://example.org/start")
+        result = redirects.redirect_request(request, None, 301, "Moved", {}, "https://www.example.org/next")
+        self.assertEqual(result.full_url, "https://www.example.org/next")
+        self.assertIsNone(redirects.redirect_request(
+            request, None, 301, "Moved", {}, "https://www.facebook.com/DentalClinic"
+        ))
 
 
 if __name__ == "__main__":

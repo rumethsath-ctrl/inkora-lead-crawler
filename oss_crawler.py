@@ -23,7 +23,7 @@ import socket
 import sys
 import time
 from datetime import date, datetime, timezone
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from concurrent.futures import ThreadPoolExecutor
 
@@ -205,9 +205,29 @@ def log(text: str) -> None:
     print(text, flush=True)
 
 
-def fetch(url: str, timeout: int = 15, limit: int = 600_000) -> str:
+class SameSiteWebsiteRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        def hostname(value):
+            parts = urlsplit(value)
+            if parts.scheme not in {"http", "https"} or parts.username is not None or parts.password is not None:
+                return ""
+            if parts.port not in (None, 443 if parts.scheme == "https" else 80):
+                return ""
+            return (parts.hostname or "").casefold().rstrip(".").removeprefix("www.")
+
+        try:
+            source = hostname(req.full_url)
+            if not source or hostname(newurl) != source:
+                return None
+        except ValueError:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch(url: str, timeout: int = 15, limit: int = 600_000, *, same_site: bool = False) -> str:
     req = Request(url, headers={"User-Agent": BROWSER_UA, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Language": "en"})
-    with urlopen(req, timeout=timeout) as res:
+    open_url = build_opener(SameSiteWebsiteRedirects()).open if same_site else urlopen
+    with open_url(req, timeout=timeout) as res:
         return res.read(limit).decode("utf-8", "ignore")
 
 

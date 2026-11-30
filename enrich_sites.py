@@ -27,6 +27,7 @@ from urllib.request import Request, urlopen
 
 from oss_crawler import APP_DEFAULT, EMAIL_RE, UA, fetch, log, pick_email
 from site_structured_contacts import find_structured_contact
+from site_social_profiles import business_social_profiles, is_social_website
 
 QUEUE_TIMEOUT = 90
 QUEUE_RETRY_DELAY = 5
@@ -152,9 +153,21 @@ def check(site: dict, pause: float) -> dict:
     if not domain:
         domain = urlparse(website).hostname or ""
         domain = domain[4:] if domain.startswith("www.") else domain
+    research = str(site["id"]).startswith("research:")
+    social_profiles = {}
+    def site_page(url: str, timeout: int) -> str:
+        if not research:
+            return fetch(url, timeout)
+        if is_social_website(url):
+            return ""
+        page = fetch(url, timeout, same_site=True)
+        for profile in business_social_profiles(page, url):
+            social_profiles.setdefault(profile["platform"], profile)
+        return page
+
     html, email = "", None
     try:
-        html = fetch(website, 12)
+        html = site_page(website, 12)
     except Exception:
         html = ""
     email, email_method = find_page_email(html, website, domain) if html else (None, None)
@@ -168,7 +181,7 @@ def check(site: dict, pause: float) -> dict:
                 continue
             seen.add(url)
             try:
-                page = fetch(url, 10)
+                page = site_page(url, 10)
             except Exception:
                 continue
             html += page
@@ -183,7 +196,8 @@ def check(site: dict, pause: float) -> dict:
     time.sleep(pause)
     return {"id": site["id"], "email": email, "score": score,
             "signals": {"has_chat_widget": chat, "has_online_booking": booking, "mentions_after_hours": after_hours, "website_reachable": bool(html),
-                        **({"email_source_method": email_method, "email_source_url": email_source_url} if email_method else {})}}
+                        **({"email_source_method": email_method, "email_source_url": email_source_url} if email_method else {}),
+                        **({"social_profiles": list(social_profiles.values())} if social_profiles else {})}}
 
 
 def call(app: str, secret: str, method: str, body: dict | None = None, query: str = "") -> dict:
