@@ -30,6 +30,7 @@ jobs:
       - name: Visit websites and send back published emails
         id: find
         run: |
+          set -o pipefail
           python -u enrich_sites.py --minutes 23 --workers 24 --batch 300 | tee finder.log
           if grep -q "no websites left" finder.log; then echo "more=no" >> "$GITHUB_OUTPUT"; else echo "more=yes" >> "$GITHUB_OUTPUT"; fi
       - name: Ask the app to check the new addresses
@@ -60,3 +61,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run email-finder.yml --repo "$GITHUB_REPOSITORY" --ref main
+
