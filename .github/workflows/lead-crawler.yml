@@ -37,7 +37,7 @@ permissions:
   contents: read
 jobs:
   discovery-watchdog:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -87,22 +87,22 @@ jobs:
           fi
       - name: Find leads (the crawler sends them to the app itself)
         run: python -u oss_crawler.py --country ALL --industry "${INDUSTRY:-auto}" --offset "$GITHUB_RUN_NUMBER" --cities "$CITIES" --limit "$LIMIT" --industries 3 --workers 16 --delay 0.5 --budget-min 23 --csv leads.csv
-      - name: Ask the app to process the new leads
-        if: always()
-        continue-on-error: true
-        timeout-minutes: 4
+      - name: Ask the app to verify new addresses
+        timeout-minutes: 3
         run: |
           # Outreach is owned by inkora-sync after a complete inbox poll.
-          code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=verify")
-          echo "HTTP $code"; head -c 600 answer.json; echo
-          # check the rest of the waiting addresses: up to 3,000 per call, until none are left (at most 20 calls)
-          for i in $(seq 1 20); do
-            grep -q '"checked":0' answer.json && break
-            grep -q '"nothing_to_check"' answer.json && break
-            curl -sS -o answer.json --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=verify" || break
-            echo "verify $i: $(head -c 300 answer.json)"
+          for i in $(seq 1 2); do
+            if ! code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 45 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=verify"); then
+              echo "::warning::Verification request timed out. The next run will retry."
+              break
+            fi
+            if [[ "$code" != "200" ]] || ! jq -e '.results.verify.ok == true' answer.json >/dev/null 2>&1; then
+              echo "::warning::Verification is unavailable (HTTP $code). The next run will retry."
+              break
+            fi
+            echo "verify $i: $(jq -c '.results.verify | {checked,valid,risky,invalid}' answer.json)"
+            if jq -e '.results.verify.checked == 0' answer.json >/dev/null; then break; fi
           done
-          test "$code" = "200"
 
   # A completed collection continues the cloud loop. Failed collections get bounded retries.
   next:
@@ -154,4 +154,3 @@ jobs:
             git commit --allow-empty -m "Keep the lead crawler schedule on"
             git push
           fi
-

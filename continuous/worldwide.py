@@ -18,6 +18,7 @@ from australia_source import australia_leads
 from datatourisme_source import datatourisme_leads
 from extended_regions import extended_regions
 from finland_company_source import finland_company_leads
+from france_rge_source import france_rge_leads
 from france_source import france_leads
 from germany_source import germany_hospital_leads
 from germanic_source import germanic_leads
@@ -66,6 +67,7 @@ REGISTRIES = (
     ("taiwan_restaurants", "taiwan-tourism-restaurants", "Taiwan Tourism Restaurants", taiwan_food_leads, 7),
     ("south_tyrol_restaurants", "south-tyrol-restaurants", "South Tyrol Restaurants", south_tyrol_food_leads, 7),
     ("uk_fsa_restaurants", RETAINED_FOOD_SOURCE, "UK FSA Restaurants and Takeaways", uk_food_leads, 7),
+    ("france_rge", "fr-ademe-rge", "France ADEME RGE HVAC register", france_rge_leads, 7),
 )
 
 
