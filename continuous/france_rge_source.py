@@ -18,7 +18,8 @@ PAGE_SIZE = 100
 MAX_RESPONSE = 1_000_000
 SIRET = re.compile(r"[0-9]{14}")
 POSTCODE = re.compile(r"[0-9]{5}")
-CURSOR = re.compile(r"[A-Za-z0-9_+/=,.-]{1,1024}")
+# Data Fair quotes string sort keys inside the comma-delimited after token.
+CURSOR = re.compile(r'[A-Za-z0-9_+/=,."-]{1,1024}')
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 HVAC_DOMAINS = (
     "Pompe à chaleur : chauffage",

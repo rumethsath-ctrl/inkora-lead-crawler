@@ -66,7 +66,7 @@ class FranceRgeTest(unittest.TestCase):
         self.assertEqual(leads[0]["signals"]["source_qualification_end"], "2028-01-01")
 
     def test_reads_publisher_canonical_deep_pagination_link_and_retries_same_cursor(self):
-        token = "12345678900012,534619"
+        token = '"12345678900012","12345678900012",172252635202884,534619'
         next_link = f"https://data.ademe.fr{rge.CANONICAL_API_PATH}?{urlencode({'after': token})}"
         pages = {"": {"results": [record()], "next": next_link}, token: {"results": []}}
         fetch = pages.__getitem__
@@ -87,7 +87,7 @@ class FranceRgeTest(unittest.TestCase):
                 rge.france_rge_leads("token", lambda _: response, TODAY)
 
     def test_constructs_fixed_endpoint_and_selects_no_mail_or_phone_fields(self):
-        supplied = "12345678900012,534619"
+        supplied = '"12345678900012","12345678900012",172252635202884,534619'
         with patch.object(rge, "build_opener") as opener:
             connection = MagicMock()
             opener.return_value.open.return_value.__enter__.return_value = connection
