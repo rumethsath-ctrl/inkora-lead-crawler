@@ -12,7 +12,7 @@ FROM registry-worker AS worldwide-worker
 COPY requirements-site-email.txt ./
 RUN python -m pip install --no-cache-dir --requirement requirements-site-email.txt
 COPY continuous/ ./continuous/
-COPY enrich_sites.py site_structured_contacts.py site_social_profiles.py ./
+COPY enrich_sites.py company_enrichment.py site_structured_contacts.py site_social_profiles.py ./
 RUN python -m compileall -q . \
     && python continuous/worldwide.py --help > /dev/null \
     && python continuous/cloud_worker.py --help > /dev/null \

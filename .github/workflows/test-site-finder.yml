@@ -9,6 +9,7 @@ on:
       - 'site_social_profiles.py'
       - 'oss_crawler.py'
       - 'enrich_sites.py'
+      - 'company_enrichment.py'
       - 'requirements-site-email.txt'
       - 'test_site_structured_contacts.py'
       - 'test_enrich_sites_provenance.py'

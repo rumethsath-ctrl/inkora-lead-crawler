@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "22,52 * * * *"
+    - cron: "11 8 * * *"
 concurrency:
   group: email-finder
   cancel-in-progress: false
@@ -35,9 +36,18 @@ jobs:
           restore-keys: website-results-v1-
       - name: Visit websites and send back published emails
         id: find
+        env:
+          # Only a single scheduled run each day receives these optional provider keys.
+          USE_FREE_CREDITS: ${{ github.event_name == 'schedule' && github.event.schedule == '11 8 * * *' && github.run_attempt == 1 }}
+          APOLLO_API_KEY: ${{ github.event_name == 'schedule' && github.event.schedule == '11 8 * * *' && github.run_attempt == 1 && secrets.APOLLO_API_KEY || '' }}
+          CLAY_PUBLIC_API_KEY: ${{ github.event_name == 'schedule' && github.event.schedule == '11 8 * * *' && github.run_attempt == 1 && secrets.CLAY_PUBLIC_API_KEY || '' }}
+          # A one-action Clay company routine with domain input and industry/languages outputs.
+          INKORA_CLAY_COMPANY_ROUTINE_ID: ${{ vars.INKORA_CLAY_COMPANY_ROUTINE_ID }}
         run: |
           set -o pipefail
-          python -u enrich_sites.py --minutes 23 --workers 24 --batch 300 --pending-state .inkora-site-state/pending.enc | tee finder.log
+          args=()
+          if [[ "$USE_FREE_CREDITS" == "true" ]]; then args+=(--company-enrichment); fi
+          python -u enrich_sites.py --minutes 23 --workers 24 --batch 300 --pending-state .inkora-site-state/pending.enc "${args[@]}" | tee finder.log
           if grep -q "no websites left" finder.log; then echo "more=no" >> "$GITHUB_OUTPUT"; else echo "more=yes" >> "$GITHUB_OUTPUT"; fi
       - name: Preserve encrypted pending website work
         if: always() && hashFiles('.inkora-site-state/pending.enc') != ''
@@ -81,4 +91,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash tools/dispatch_if_idle.sh email-finder.yml 0
-

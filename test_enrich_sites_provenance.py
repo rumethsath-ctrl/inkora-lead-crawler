@@ -7,8 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
+from company_enrichment import CompanyEnrichment, apollo_company, clay_company
 from enrich_sites import (check, main, save_acknowledgement, PendingResults,
-                          PENDING_HEADER, SaveAcknowledgementError)
+                          PENDING_HEADER, SaveAcknowledgementError, declared_page_language)
 
 
 def legacy_id(index):
@@ -21,6 +22,58 @@ def research_id(index):
 
 def site(identifier):
     return {'id': identifier, 'website': 'https://bistro.fr'}
+
+
+class CompanyEnrichmentTests(unittest.TestCase):
+    def test_optional_calls_are_bounded_and_deduplicate_company_domains(self):
+        domains = ["bistro.fr", "www.bistro.fr", "cabinet.fr", "clinic.es", "bakery.de"]
+        sites = [{"id": research_id(i), "website": f"https://{domain}/contact"}
+                 for i, domain in enumerate(domains)]
+        results = [{"signals": {"website_reachable": True}} for _ in sites]
+        with patch("company_enrichment.apollo_company", return_value={"provider": "apollo"}) as apollo, \
+             patch("company_enrichment.clay_company", return_value={"provider": "clay"}) as clay:
+            providers = CompanyEnrichment({
+                "APOLLO_API_KEY": "mock-apollo", "CLAY_PUBLIC_API_KEY": "mock-clay",
+                "INKORA_CLAY_COMPANY_ROUTINE_ID": "function:t_company",
+            })
+            providers.enrich(sites, results)
+            providers.enrich(sites, results)
+        clay.assert_called_once_with("mock-clay", "function:t_company", "bistro.fr")
+        self.assertEqual([call.args[1] for call in apollo.call_args_list], ["cabinet.fr", "clinic.es"])
+        self.assertEqual(providers.saved, {"apollo": 2, "clay": 1})
+        self.assertNotIn("company_enrichment", results[1]["signals"])
+        self.assertNotIn("company_enrichment", results[4]["signals"])
+
+    def test_apollo_keeps_company_metadata_and_requires_the_requested_domain(self):
+        with patch("company_enrichment.request_json", return_value={"organization": {
+                "primary_domain": "bistro.fr", "industry": "Hospitality", "languages": ["French"],
+                "email": "private@bistro.fr"}}):
+            self.assertIsNone(apollo_company("mock", "other.fr"))
+            self.assertEqual(apollo_company("mock", "bistro.fr"), {
+                "provider": "apollo", "industry": "Hospitality", "languages": ["French"],
+            })
+
+    def test_clay_does_not_start_a_paid_operation_with_insufficient_credits(self):
+        with patch("company_enrichment.request_json", return_value={
+                "balance": 35, "action_execution_balance": 50, "user": {"balance": 1}}) as request:
+            self.assertIsNone(clay_company("mock", "function:t_company", "bistro.fr"))
+            self.assertEqual(request.call_count, 1)
+
+    def test_clay_reads_only_the_configured_company_result(self):
+        replies = [
+            {"balance": 35, "action_execution_balance": 50},
+            {"routine_run_id": "run_company"},
+            {"status": "running"},
+            {"status": "complete", "data": [{"id": "company", "status": "complete",
+                                            "result": {"industry": "Hospitality", "phone": "123"}}]},
+        ]
+        with patch("company_enrichment.request_json", side_effect=replies) as request, \
+             patch("company_enrichment.time.sleep"):
+            result = clay_company("mock", "function:t_company", "bistro.fr")
+        self.assertEqual(result, {"provider": "clay", "industry": "Hospitality"})
+        self.assertEqual(request.call_args_list[1].args[-1], {
+            "items": [{"id": "company", "inputs": {"domain": "bistro.fr"}}],
+        })
 
 
 class IsolatedPendingTest(unittest.TestCase):
@@ -49,6 +102,37 @@ class EmailSourceTests(IsolatedPendingTest):
             result = check({'id': 'research:listing', 'website': 'https://bistro.fr/'}, 0)
         self.assertEqual(result['signals']['email_source_url'], 'https://bistro.fr/contact')
         self.assertEqual(result['signals']['email_source_method'], 'schema_org_json_ld')
+
+    def test_website_language_prefers_the_localized_email_source(self):
+        pages = ['<html lang="en-US"><a href="/fr/assistance">Nous joindre</a></html>',
+                 '<html lang="fr-CA"><a href="mailto:contact@bistro.fr">Bonjour</a></html>']
+        with patch('enrich_sites.fetch', side_effect=pages) as fetch, patch('enrich_sites.time.sleep'):
+            result = check(site(research_id(1)), 0)
+        self.assertEqual(result['email'], 'contact@bistro.fr')
+        self.assertEqual(result['signals']['website_language'], 'fr')
+        self.assertEqual(result['signals']['email_source_url'], 'https://bistro.fr/fr/assistance')
+        self.assertEqual(fetch.call_args_list[1].args[0], 'https://bistro.fr/fr/assistance')
+
+    def test_website_language_uses_the_declared_homepage_as_fallback(self):
+        pages = ['<html lang="ar-AE"><a href="/support">اتصل بنا</a></html>',
+                 '<html><a href="mailto:contact@bistro.fr">Contact</a></html>']
+        with patch('enrich_sites.fetch', side_effect=pages), patch('enrich_sites.time.sleep'):
+            result = check(site(research_id(1)), 0)
+        self.assertEqual(result['signals']['website_language'], 'ar')
+
+    def test_website_language_without_a_declaration_is_unknown(self):
+        page = '<html><p lang="fr">Contact</p><a href="mailto:contact@bistro.fr">Bonjour</a></html>'
+        with patch('enrich_sites.fetch', return_value=page), patch('enrich_sites.time.sleep'):
+            result = check(site(research_id(1)), 0)
+        self.assertEqual(result['email'], 'contact@bistro.fr')
+        self.assertNotIn('website_language', result['signals'])
+
+    def test_invalid_and_ambiguous_root_languages_are_ignored(self):
+        for declared in ('und', 'mul', 'zxx', 'fr--CA', 'French', 'fr_CA'):
+            with self.subTest(declared=declared):
+                self.assertIsNone(declared_page_language(f'<html lang="{declared}"></html>'))
+        self.assertEqual(declared_page_language('<!-- <html lang="en"> --><HTML lang=" ZH-hant-TW ">'), 'zh')
+        self.assertEqual(declared_page_language('<html xml:lang="fil-PH">'), 'fil')
 
     def test_missing_email_does_not_invent_a_source(self):
         with patch('enrich_sites.fetch', return_value=''), patch('enrich_sites.time.sleep'):

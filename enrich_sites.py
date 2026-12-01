@@ -28,6 +28,7 @@ from urllib.parse import quote, unquote, urljoin, urlparse, urlsplit
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from company_enrichment import CompanyEnrichment
 from oss_crawler import APP_DEFAULT, EMAIL_RE, UA, fetch, log, pick_email
 from site_structured_contacts import find_structured_contact
 from site_social_profiles import business_social_profiles, is_social_website
@@ -43,6 +44,8 @@ CF_EMAIL = re.compile(r'data-cfemail="([0-9a-fA-F]{6,200})"')
 LD_EMAIL = re.compile(r'"email"\s*:\s*"(?:mailto:)?([^"\s]{3,120})"', re.I)
 MAILTO = re.compile(r'mailto:([^"\'?\s>]{3,120})', re.I)
 OBFUSCATED = re.compile(r"([A-Z0-9._%+-]{1,64})\s*(?:\[at\]|\(at\)|\s+at\s+)\s*([A-Z0-9-]{1,63})\s*(?:\[dot\]|\(dot\)|\s+dot\s+)\s*([A-Z]{2,24})", re.I)
+LANGUAGE_TAG = re.compile(r"([a-z]{2,3})(?:-[a-z0-9]{1,8})*\Z")
+UNSPECIFIED_LANGUAGES = frozenset({"mis", "mul", "und", "zxx"})
 
 
 def page_name(value: str) -> str:
@@ -53,12 +56,40 @@ def page_name(value: str) -> str:
 
 CONTACT_PAGE_NAMES = frozenset(page_name(name) for name in (
     "contact", "contact us", "get in touch", "contacto", "contáctanos", "contato", "fale conosco",
-    "contactez-nous", "nous contacter", "kontakt", "kontaktieren sie uns", "neem contact op",
+    "contactez-nous", "nous contacter", "nous joindre", "kontakt", "kontaktformular",
+    "kontaktieren sie uns", "neem contact op", "contact opnemen",
     "contatti", "contattaci", "iletişim", "bize ulaşın", "επικοινωνία", "kontakt z nami",
     "контакты", "связаться с нами", "контакти", "تواصل معنا", "اتصل بنا", "お問い合わせ",
     "お問合せ", "联系我们", "聯絡我們", "聯繫我們", "联络我们", "연락처", "문의하기",
     "liên hệ", "hubungi kami", "ติดต่อเรา", "संपर्क", "हमसे संपर्क करें", "যোগাযোগ",
+    "අප අමතන්න", "எங்களை தொடர்பு கொள்ள",
 ))
+
+
+class DeclaredPageLanguage(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.root_seen = False
+        self.language = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "html" or self.root_seen:
+            return
+        self.root_seen = True
+        attributes = dict(attrs)
+        declared = attributes.get("lang", attributes.get("xml:lang")) or ""
+        match = LANGUAGE_TAG.fullmatch(declared.strip().lower())
+        if match and match[1] not in UNSPECIFIED_LANGUAGES:
+            self.language = match[1]
+
+
+def declared_page_language(page: str) -> str | None:
+    parser = DeclaredPageLanguage()
+    try:
+        parser.feed(page)
+    except (AssertionError, ValueError):
+        pass  # Preserve a valid declaration observed before malformed markup.
+    return parser.language
 
 
 class ContactPageLinks(HTMLParser):
@@ -179,6 +210,7 @@ def check(site: dict, pause: float) -> dict:
         html = ""
     email, email_method = find_page_email(html, website, domain) if html else (None, None)
     email_source_url = website if email else None
+    website_language = declared_page_language(html) if research and html else None
     if not email and html:
         targets = local_contact_pages(html, website)
         targets.extend(urljoin(website, path) for path in PAGES)
@@ -195,6 +227,8 @@ def check(site: dict, pause: float) -> dict:
             email, email_method = find_page_email(page, url, domain)
             if email:
                 email_source_url = url
+                if research:
+                    website_language = declared_page_language(page) or website_language
                 break
     booking = bool(re.search(r"book (now|online|an appointment)|online booking|schedule (an )?appointment|calendly|zocdoc|fresha|booksy", html, re.I))
     chat = bool(re.search(r"intercom|drift\.com|tawk\.to|livechat|zendesk|crisp\.chat|tidio|hubspot", html, re.I))
@@ -204,6 +238,7 @@ def check(site: dict, pause: float) -> dict:
     return {"id": site["id"], "email": email, "score": score,
             "signals": {"has_chat_widget": chat, "has_online_booking": booking, "mentions_after_hours": after_hours, "website_reachable": bool(html),
                         **({"email_source_method": email_method, "email_source_url": email_source_url} if email_method else {}),
+                        **({"website_language": website_language} if website_language else {}),
                         **({"social_profiles": list(social_profiles.values())} if social_profiles else {})}}
 
 
@@ -388,10 +423,14 @@ class PendingResults:
                 temporary.unlink(missing_ok=True)
 
 
-def check_pending_sites(pending: PendingResults, sites: list[dict], workers: int, pause: float) -> list[dict]:
+def check_pending_sites(pending: PendingResults, sites: list[dict], workers: int, pause: float,
+                        providers: CompanyEnrichment | None = None) -> list[dict]:
     """Keep issued sites durable until all results replace them atomically."""
     with ThreadPoolExecutor(max_workers=workers) as pool:
         items = list(pool.map(lambda site: check(site, pause), sites))
+    if providers is not None:
+        providers.enrich(sites, items)
+        log("company metadata gathered: " + " ".join(f"{name}={count}" for name, count in providers.saved.items()))
     pending.write(items)
     return items
 
@@ -432,10 +471,12 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=24)
     ap.add_argument("--batch", type=int, default=300)
     ap.add_argument("--pause", type=float, default=0.3, help="seconds to wait after each website")
+    ap.add_argument("--company-enrichment", action="store_true", help="use the optional daily free-credit allowance")
     ap.add_argument("--pending-state", type=Path,
                     default=Path(os.getenv("INKORA_PENDING_RESULTS", ".inkora-site-state/pending.enc")),
                     help="Encrypted pending-result journal, restored and saved by the cloud workflow")
     args = ap.parse_args()
+    providers = CompanyEnrichment() if args.company_enrichment else None
     secret = (os.getenv("WEBHOOK_SECRET") or "").strip()
     app = (os.getenv("VERCEL_APP_URL") or APP_DEFAULT).strip()
     if not secret:
@@ -453,6 +494,7 @@ def main() -> int:
         if state["phase"] == "sites":
             log(f"recovering {len(replay)} issued websites before any new website claim")
             try:
+                # Recovery can repeat website reads, but should not repeat a provider charge.
                 replay = check_pending_sites(pending, replay, args.workers, args.pause)
             except Exception as err:
                 log(f"could not finish or checkpoint website checks: {type(err).__name__}; "
@@ -514,7 +556,7 @@ def main() -> int:
         try:
             # Save ALL results before the first POST, including parts not yet
             # submitted if an earlier part fails. Never leave them only in RAM.
-            items = check_pending_sites(pending, sites, args.workers, args.pause)
+            items = check_pending_sites(pending, sites, args.workers, args.pause, providers)
         except Exception as err:
             log(f"could not finish or checkpoint website checks: {type(err).__name__}; "
                 "issued websites retained for recovery, no results submitted")
