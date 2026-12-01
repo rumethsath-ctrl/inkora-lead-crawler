@@ -1,14 +1,57 @@
+x-cloud-environment: &cloud-environment
+  VERCEL_APP_URL: ${VERCEL_APP_URL:?Set the app URL}
+  WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set the webhook secret}
+
+x-cloud-service: &cloud-service
+  build:
+    context: .
+    dockerfile: Dockerfile.worker
+    target: worldwide-worker
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 25s
+  profiles: ["worldwide"]
+  environment: *cloud-environment
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
 services:
   crawler:
     build:
       context: .
       dockerfile: Dockerfile.worker
+      target: registry-worker
     restart: unless-stopped
     environment:
-      VERCEL_APP_URL: ${VERCEL_APP_URL:?Set the app URL}
-      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set the webhook secret}
+      <<: *cloud-environment
       INKORA_OVERTURE_ENABLED: ${INKORA_OVERTURE_ENABLED:-0}
     volumes:
       - progress:/data
+
+  worldwide-crawler:
+    <<: *cloud-service
+    command:
+      - python
+      - -u
+      - continuous/cloud_worker.py
+      - worldwide
+      - --shards
+      - "${INKORA_WORLDWIDE_SHARDS:-4}"
+    volumes:
+      - worldwide_progress:/data
+
+  website-finder:
+    <<: *cloud-service
+    command: ["python", "-u", "continuous/cloud_worker.py", "website"]
+    volumes:
+      - website_progress:/data
+
 volumes:
   progress:
+  worldwide_progress:
+    name: inkora-worldwide-progress
+  website_progress:
+    name: inkora-website-finder-state

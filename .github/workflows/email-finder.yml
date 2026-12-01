@@ -14,6 +14,7 @@ permissions:
   contents: read
 jobs:
   find:
+    if: vars.INKORA_WORLDWIDE_RUNTIME != 'vm'
     runs-on: ubuntu-latest
     timeout-minutes: 29
     env:

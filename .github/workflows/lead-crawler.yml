@@ -50,9 +50,13 @@ jobs:
       - name: Resume discovery and enrichment after a missed schedule
         env:
           GH_TOKEN: ${{ github.token }}
+          WORLDWIDE_RUNTIME: ${{ vars.INKORA_WORLDWIDE_RUNTIME }}
         run: |
           failed=0
           for workflow in worldwide-discovery.yml continuous-discovery.yml email-finder.yml; do
+            if [[ "$WORLDWIDE_RUNTIME" == "vm" && "$workflow" != "continuous-discovery.yml" ]]; then
+              continue
+            fi
             bash tools/dispatch_if_idle.sh "$workflow" 40 || failed=1
           done
           exit "$failed"

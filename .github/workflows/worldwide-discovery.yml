@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   research:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (vars.INKORA_WORLDWIDE_RUNTIME != 'vm' || inputs.dry_run == true)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

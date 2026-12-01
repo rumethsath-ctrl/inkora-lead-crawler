@@ -22,3 +22,25 @@ Open **Continuous INKORA discovery** in Actions and run it with `dry_run` to fet
 These adapters deliver leads and emit counts. Email verification and any outreach remain under INKORA's existing separate jobs.
 
 The website email finder uses [extruct](https://github.com/scrapinghub/extruct) (BSD-3-Clause) to identify published same-domain organization contact emails in Schema.org JSON-LD and Microdata on pages it already visits. Lead signals record the extraction method. Existing website parsing is the fallback.
+
+## Optional nonstop cloud workers
+
+The default Docker service remains the five-market `crawler`. It reads the registry pipeline, stores positions in its existing `progress` volume, and needs `INKORA_OVERTURE_ENABLED=1` if you want that pipeline to use Overture. The `worldwide` profile adds the worldwide research collector and the public website finder. Run these services on a Linux cloud server with a durable disk and Docker Compose.
+
+Set the existing INKORA `VERCEL_APP_URL` and `WEBHOOK_SECRET` privately on the host. Use the application's HTTPS origin. Keep the environment file off GitHub and restrict it to the cloud operator. After choosing which runtime owns the jobs, start the opt-in services from the repository directory.
+
+```sh
+docker compose -f compose.worker.yaml --profile worldwide up -d --build worldwide-crawler website-finder
+docker compose -f compose.worker.yaml --profile worldwide ps
+docker compose -f compose.worker.yaml --profile worldwide logs --tail 100 worldwide-crawler website-finder
+```
+
+Include `crawler` on the first line only if this host also owns the five-market registry pipeline. The worldwide collector uses four shards by default and runs them one at a time. Each shard writes an independent checkpoint in the named `inkora-worldwide-progress` volume. Keep `INKORA_WORLDWIDE_SHARDS` stable when resuming. Changing the count opens a different checkpoint directory. GitHub's cached checkpoints are separate from the Docker volume. On a fresh volume the crawler begins at the start of its source queues, and the Desk deduplicates repeat research records.
+
+The website finder resumes from the Desk's private queue. Its host volume holds the lock, while the Desk retains pending and finished work across cloud restarts. Both services start again automatically after typical Docker restarts. A failed task retries with a delay up to 10 minutes. Successful tasks are eligible again after two minutes. A worldwide shard is capped at 20 minutes and a website finder process at 14 minutes. Logs show the last finished task and its exit status. The workers collect and store research and contact evidence. Outreach remains a separate reviewed workflow.
+
+### Hand off running jobs
+
+Choose one production runtime per job. Set the GitHub Actions repository variable `INKORA_WORLDWIDE_RUNTIME` to `vm` before starting the VM workers. This skips the production jobs in **Worldwide lead research** and **Email finder** and stops the legacy watchdog from dispatching them. Wait until existing runs of the matching jobs finish or cancel their queued runs before starting the VM. If moving the five-market registry pipeline too, also pause **Continuous INKORA discovery**.
+
+Check one complete worldwide shard and one website finder pass in the VM logs, then verify new acknowledged results in the Desk. To roll back, stop the VM services first and then remove the Actions variable or set it to `github`. Keep the Docker volumes if you might resume there later.

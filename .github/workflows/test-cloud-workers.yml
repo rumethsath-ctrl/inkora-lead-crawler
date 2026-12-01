@@ -1,0 +1,40 @@
+name: Test cloud lead workers
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/test-cloud-workers.yml'
+      - 'Dockerfile.worker'
+      - 'compose.worker.yaml'
+      - 'continuous/cloud_worker.py'
+      - 'continuous/test_cloud_worker.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERCEL_APP_URL: https://inkora.example.test
+      WEBHOOK_SECRET: synthetic-cloud-worker-test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test checkpoints, locks and retries
+        run: python -m unittest discover -s continuous -p test_cloud_worker.py
+      - name: Validate deployment profiles
+        run: |
+          compose=(docker compose -f compose.worker.yaml)
+          test "$("${compose[@]}" config --services)" = crawler
+          test "$("${compose[@]}" --profile worldwide config --services | sort | paste -sd ',')" = 'crawler,website-finder,worldwide-crawler'
+      - name: Build and start a worker help command
+        run: |
+          docker compose -f compose.worker.yaml --profile worldwide build worldwide-crawler
+          docker compose -f compose.worker.yaml --profile worldwide run --rm --no-deps worldwide-crawler python continuous/cloud_worker.py --help

@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12-slim AS registry-worker
 WORKDIR /worker
 COPY continuous/requirements-overture.txt ./continuous/requirements-overture.txt
 RUN python -m pip install --no-cache-dir --requirement continuous/requirements-overture.txt
@@ -7,3 +7,13 @@ COPY oss_crawler.py ./
 RUN python -m compileall -q . && python continuous/lead_pipeline.py --help > /dev/null && mkdir -p /data
 VOLUME ["/data"]
 CMD ["python","-u","continuous/worker.py"]
+
+FROM registry-worker AS worldwide-worker
+COPY requirements-site-email.txt ./
+RUN python -m pip install --no-cache-dir --requirement requirements-site-email.txt
+COPY continuous/ ./continuous/
+COPY enrich_sites.py site_structured_contacts.py site_social_profiles.py ./
+RUN python -m compileall -q . \
+    && python continuous/worldwide.py --help > /dev/null \
+    && python continuous/cloud_worker.py --help > /dev/null \
+    && python enrich_sites.py --help > /dev/null
