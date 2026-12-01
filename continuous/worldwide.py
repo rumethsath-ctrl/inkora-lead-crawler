@@ -26,6 +26,7 @@ from ireland_tourism_source import ireland_tourism_leads
 from netherlands_education_source import netherlands_education_leads
 from new_zealand_source import new_zealand_leads
 from norway_source import norway_leads
+from ny_health_source import ny_health_leads
 from overture_source import ADDITIONAL_INDUSTRY_CATEGORIES, Area, OverturePlacesSource, OvertureQueryError
 from peru_hospitality_source import peru_hospitality_leads
 from ror_source import ror_leads
@@ -68,6 +69,7 @@ REGISTRIES = (
     ("south_tyrol_restaurants", "south-tyrol-restaurants", "South Tyrol Restaurants", south_tyrol_food_leads, 7),
     ("uk_fsa_restaurants", RETAINED_FOOD_SOURCE, "UK FSA Restaurants and Takeaways", uk_food_leads, 7),
     ("france_rge", "fr-ademe-rge", "France ADEME RGE HVAC register", france_rge_leads, 7),
+    ("ny_health", "us-ny-health-hfis", "New York State Health Facilities Information System", ny_health_leads, 14),
 )
 
 
