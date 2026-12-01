@@ -251,7 +251,8 @@ def call(app: str, secret: str, method: str, body: dict | None = None, query: st
 
 
 def get_site_batch(app: str, secret: str, limit: int, deadline: float) -> dict:
-    query = f"?limit={limit}"
+    # Bound the private research storage work inside the app's hosted time limit.
+    query = f"?limit={limit}&budget=compact"
     try:
         return call(app, secret, "GET", query=query)
     except HTTPError as error:
