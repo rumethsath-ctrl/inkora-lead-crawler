@@ -30,6 +30,7 @@ def build_tasks(role: str, state_dir: Path, shards: int) -> list[Task]:
         return [Task("website-finder", (
             sys.executable, "-u", str(ROOT / "enrich_sites.py"),
             "--minutes", "10", "--workers", "8", "--batch", "50",
+            "--pending-state", str(state_dir / "pending.enc"),
         ), 14 * 60)]
 
     directory = state_dir / f"shards-{shards}"

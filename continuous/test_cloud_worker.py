@@ -41,7 +41,17 @@ class CloudWorkerTests(unittest.TestCase):
         task, = build_tasks("website", Path("/data"), 4)
         self.assertTrue(task.command[2].endswith("enrich_sites.py"))
         self.assertEqual(task.command[task.command.index("--batch") + 1], "50")
+        self.assertEqual(task.command[task.command.index("--pending-state") + 1], "/data/pending.enc")
         self.assertEqual(task.timeout_seconds, 14 * 60)
+
+    def test_website_journal_uses_the_supplied_persistent_volume_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state_dir = Path(temp) / "custom website state"
+            task, = build_tasks("website", state_dir, 4)
+            journal = Path(task.command[task.command.index("--pending-state") + 1])
+            self.assertEqual(journal, state_dir / "pending.enc")
+            self.assertNotEqual(journal, Path("/data/pending.enc"))
+            self.assertEqual(task.command, build_tasks("website", state_dir, 4)[0].command)
 
     def test_retry_delay_is_bounded(self):
         self.assertEqual([retry_delay(count) for count in range(1, 8)], [60, 120, 240, 480, 600, 600, 600])

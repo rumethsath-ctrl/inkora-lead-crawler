@@ -19,6 +19,9 @@ on:
       - 'continuous/wikidata_countries.json'
       - 'continuous/test_worldwide.py'
       - 'continuous/test_ireland_tourism_source.py'
+      - 'continuous/test_taiwan_food_source.py'
+      - 'continuous/test_south_tyrol_food_source.py'
+      - 'continuous/test_uk_food_source.py'
 permissions:
   contents: read
 concurrency:

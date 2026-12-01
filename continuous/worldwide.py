@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from itertools import chain
@@ -28,6 +29,9 @@ from overture_source import ADDITIONAL_INDUSTRY_CATEGORIES, Area, OverturePlaces
 from peru_hospitality_source import peru_hospitality_leads
 from ror_source import ror_leads
 from singapore_childcare_source import singapore_childcare_leads
+from south_tyrol_food_source import south_tyrol_food_leads
+from taiwan_food_source import taiwan_food_leads
+from uk_food_source import uk_food_leads
 from wikidata_source import wikidata_leads
 from world_regions import world_regions
 from official_world_source import ted_award_winners
@@ -37,7 +41,9 @@ from oss_crawler import ALLOWED, RejectLeadRedirects
 
 PRIORITY = ("LK", "IN", "SG", "DE", "ZA", "JP", "FR", "NL", "NZ", "BR")
 RESTAURANT_SOURCE = "restaurant-overture"
-LEAD_FIELDS = ("business_name", "country", "city", "region", "industry", "website", "phone", "source_ref", "signals")
+LEAD_FIELDS = ("business_name", "country", "city", "region", "industry", "website", "phone", "source_ref", "signals",
+               "source_record_id", "address", "postcode", "contact_status")
+RETAINED_FOOD_SOURCE = "uk-fsa-food-businesses"
 REGISTRIES = (
     ("ted", "ted-procurement", "TED awards", ted_award_winners, 1),
     ("acnc", "australia-acnc", "Australia ACNC", australia_leads, 7),
@@ -57,6 +63,9 @@ REGISTRIES = (
     ("netherlands_education", "nl-duo-schools", "Netherlands DUO School Directory", netherlands_education_leads, 30),
     ("peru_hospitality", "pe-mincetur-hospitality", "Peru MINCETUR Hospitality", peru_hospitality_leads, 30),
     ("ireland_tourism", "ie-failte-ireland", "Ireland Fáilte Tourism", ireland_tourism_leads, 14),
+    ("taiwan_restaurants", "taiwan-tourism-restaurants", "Taiwan Tourism Restaurants", taiwan_food_leads, 7),
+    ("south_tyrol_restaurants", "south-tyrol-restaurants", "South Tyrol Restaurants", south_tyrol_food_leads, 7),
+    ("uk_fsa_restaurants", RETAINED_FOOD_SOURCE, "UK FSA Restaurants and Takeaways", uk_food_leads, 7),
 )
 
 
@@ -92,8 +101,19 @@ def checkpoint(state, path):
     temporary.replace(path)
 
 
+def retained_food_listing(source, row):
+    """Only the explicitly supported official register may omit its website."""
+    identifier = row.get("source_record_id")
+    return (source == RETAINED_FOOD_SOURCE and row.get("country") == "GB"
+            and row.get("website") in (None, "") and row.get("contact_status") == "website_needed"
+            and row.get("industry") == "Restaurants & Cafés" and isinstance(identifier, str)
+            and re.fullmatch(r"[1-9][0-9]{0,11}", identifier) is not None
+            and row.get("source_ref") == "https://api.ratings.food.gov.uk/Establishments/" + identifier)
+
+
 def publish(app, secret, source, rows):
-    rows = [{key: row[key] for key in LEAD_FIELDS if row.get(key)} for row in rows if row.get("website")]
+    rows = [{key: row[key] for key in LEAD_FIELDS if row.get(key)} for row in rows
+            if row.get("website") or retained_food_listing(source, row)]
     counts = {"received": 0, "saved": 0, "inserted": 0, "updated": 0}
     opener = build_opener(RejectLeadRedirects())
     for start in range(0, len(rows), 250):
@@ -114,10 +134,24 @@ def publish(app, secret, source, rows):
             if (type(inserted) is not int or type(updated) is not int
                     or inserted < 0 or updated < 0 or inserted + updated != saved):
                 raise RuntimeError("INKORA research intake returned inconsistent delivery counts")
+        expected_website_needed = len({row["source_record_id"] for row in part
+                                      if retained_food_listing(source, row)})
+        if expected_website_needed and (type(result.get("website_needed")) is not int
+                                        or result["website_needed"] != expected_website_needed
+                                        or saved < expected_website_needed):
+            # An older intake can return HTTP 200 while discarding these rows.
+            # Keep this source cursor until the app confirms the new contract.
+            raise RuntimeError("INKORA did not confirm all website-needed registry listings")
         counts["received"] += len(part)
         counts["saved"] += saved
         for key, count in (("inserted", inserted), ("updated", updated)):
             counts[key] = None if counts[key] is None or count is None else counts[key] + count
+        if "website_needed" in result:
+            website_needed = result["website_needed"]
+            if type(website_needed) is not int or not 0 <= website_needed <= saved:
+                raise RuntimeError("INKORA research intake returned an invalid website-needed count")
+            if website_needed:
+                print(f"Website-needed research: retained={website_needed}; no email discovery queued", flush=True)
         enrichment = result.get("contact_enrichment")
         if isinstance(enrichment, dict):
             summary = []
@@ -189,7 +223,7 @@ def verify_saved(app, secret):
     opener = build_opener(RejectLeadRedirects())
     endpoint = app + "/api/agency/research-leads"
     headers = {"X-Inkora-Secret": secret}
-    for country in ("", "LK", "AU", "TW", "IT", "NZ", "DE", "MX", "IN", "BR", "ZA", "FR", "NO", "ES", "SG", "FI"):
+    for country in ("", "LK", "GB", "AU", "TW", "IT", "NZ", "DE", "MX", "IN", "BR", "ZA", "FR", "NO", "ES", "SG", "FI"):
         cursor = None
         seen = set()
         sources = set()
@@ -203,7 +237,8 @@ def verify_saved(app, secret):
             if data.get("ok") is not True or not isinstance(data.get("leads"), list):
                 raise RuntimeError("INKORA did not return its saved research page")
             for row in data["leads"]:
-                if not row.get("website") or (country and row.get("country") != country) or row["id"] in seen:
+                has_identity = row.get("website") or retained_food_listing(row.get("source_name"), row)
+                if not has_identity or (country and row.get("country") != country) or row["id"] in seen:
                     raise RuntimeError("INKORA returned an invalid or duplicate listing")
                 seen.add(row["id"])
                 if isinstance(row.get("source_name"), str):

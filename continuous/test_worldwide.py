@@ -13,13 +13,73 @@ from test_datatourisme_source import DatatourismeTests  # Included in the existi
 from test_ireland_tourism_source import IrelandTourismTests
 from test_netherlands_education_source import NetherlandsEducationTests
 from test_peru_hospitality_source import PeruHospitalityTests
+from test_south_tyrol_food_source import SouthTyrolFoodTests
+from test_taiwan_food_source import TaiwanFoodTests
+from test_uk_food_source import UKFoodTests
 from overture_source import Area, OverturePlacesSource, OvertureQueryError, normalize, region_files
 from world_regions import _overlaps
-from worldwide import (RESTAURANT_SOURCE, areas, main, places, publish, registry_pages,
-                       restaurant_areas, restaurant_source, sharded_source)
+from worldwide import (RESTAURANT_SOURCE, RETAINED_FOOD_SOURCE, areas, main, places, publish, registry_pages,
+                       restaurant_areas, restaurant_source, retained_food_listing, sharded_source, verify_saved)
 
 
 class WorldwideTests(unittest.TestCase):
+    def test_official_food_register_without_site_is_retained_with_explicit_identity(self):
+        row = {"business_name": "Named restaurant", "country": "GB", "industry": "Restaurants & Cafés",
+               "source_record_id": "123", "source_ref": "https://api.ratings.food.gov.uk/Establishments/123",
+               "website": None, "contact_status": "website_needed", "address": "10 Example Road", "postcode": "LS1 1AA"}
+        response = {"ok": True, "received": 1, "saved": 1, "inserted": 1, "updated": 0, "website_needed": 1}
+        output = io.StringIO()
+        with patch("worldwide.build_opener") as opener, patch("worldwide.json.load", return_value=response), redirect_stdout(output):
+            counts = publish("https://example.org", "fixture-only", RETAINED_FOOD_SOURCE, [row])
+        self.assertIn("Website-needed research: retained=1; no email discovery queued", output.getvalue())
+        request = opener.return_value.open.call_args.args[0]
+        posted = json.loads(request.data)["leads"]
+        self.assertEqual(posted[0]["source_record_id"], "123")
+        self.assertEqual(posted[0]["address"], "10 Example Road")
+        self.assertEqual(posted[0]["contact_status"], "website_needed")
+        self.assertEqual(counts["saved"], 1)
+        for key, value in (("source_ref", "https://other.example.org/123"), ("country", "US"),
+                           ("source_record_id", "../123"), ("website", "invalid supplied website")):
+            self.assertFalse(retained_food_listing(RETAINED_FOOD_SOURCE, {**row, key: value}))
+        self.assertFalse(retained_food_listing("unreviewed-source", row))
+
+    def test_no_site_from_other_source_is_not_silently_promoted(self):
+        with patch("worldwide.build_opener") as opener:
+            result = publish("https://example.org", "fixture-only", "other-source",
+                             [{"business_name": "No provenance", "country": "GB"}])
+        opener.return_value.open.assert_not_called()
+        self.assertEqual(result["received"], 0)
+
+    def test_missing_or_partial_registry_retention_ack_keeps_the_source_cursor(self):
+        rows = [{"business_name": "Named restaurant", "country": "GB", "industry": "Restaurants & Cafés",
+                 "source_record_id": str(i), "source_ref": "https://api.ratings.food.gov.uk/Establishments/" + str(i),
+                 "website": None, "contact_status": "website_needed"} for i in (123, 124)]
+        replies = [
+            {"ok": True, "received": 2, "saved": 0},
+            {"ok": True, "received": 2, "saved": 2},
+            {"ok": True, "received": 2, "saved": 1, "website_needed": 1},
+            {"ok": True, "received": 2, "saved": 2, "website_needed": True},
+        ]
+        registry = ("uk_fsa_restaurants", RETAINED_FOOD_SOURCE, "UK FSA", lambda cursor: (rows, "next", False), 7)
+        for response in replies:
+            with self.subTest(response=response):
+                state = {"uk_fsa_restaurants": {"cursor": "original", "due": 0}}
+                with patch("worldwide.REGISTRIES", [registry]), patch("worldwide.build_opener"), \
+                        patch("worldwide.json.load", return_value=response), redirect_stdout(io.StringIO()):
+                    result = registry_pages(state, lambda source, batch: publish("https://example.org", "fixture-only", source, batch), lambda _: None)
+                self.assertEqual(result, (1, 0))
+                self.assertEqual(state["uk_fsa_restaurants"]["cursor"], "original")
+
+    def test_research_readback_accepts_only_identified_retained_food_records_without_site(self):
+        row = {"id": "one", "business_name": "Named restaurant", "country": "GB", "industry": "Restaurants & Cafés",
+               "source_name": RETAINED_FOOD_SOURCE, "source_record_id": "123", "website": None,
+               "source_ref": "https://api.ratings.food.gov.uk/Establishments/123", "contact_status": "website_needed"}
+        pages = [{"ok": True, "leads": [row]}] + [{"ok": True, "leads": []}] * 17
+        with patch("worldwide.build_opener"), patch("worldwide.json.load", side_effect=pages), redirect_stdout(io.StringIO()):
+            verify_saved("https://example.org", "fixture-only")
+        with patch("worldwide.build_opener"), patch("worldwide.json.load", return_value={"ok": True, "leads": [{**row, "source_record_id": ""}]}), self.assertRaises(RuntimeError):
+            verify_saved("https://example.org", "fixture-only")
+
     def test_regions_cover_additional_markets_and_prioritize_lk(self):
         regions = areas()
         self.assertGreaterEqual(len({region.country for region in regions}), 200)

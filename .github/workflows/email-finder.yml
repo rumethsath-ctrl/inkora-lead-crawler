@@ -14,7 +14,7 @@ permissions:
   contents: read
 jobs:
   find:
-    if: vars.INKORA_WORLDWIDE_RUNTIME != 'vm'
+    if: github.ref == 'refs/heads/main' && vars.INKORA_WORLDWIDE_RUNTIME != 'vm'
     runs-on: ubuntu-latest
     timeout-minutes: 29
     env:
@@ -25,15 +25,30 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install the website metadata parser
-        continue-on-error: true
+      - name: Install the website parser and encrypted retry storage
         run: python -m pip install --requirement requirements-site-email.txt
+      - name: Restore encrypted pending website work
+        uses: actions/cache/restore@v4
+        with:
+          path: .inkora-site-state/pending.enc
+          key: website-results-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: website-results-v1-
       - name: Visit websites and send back published emails
         id: find
         run: |
           set -o pipefail
-          python -u enrich_sites.py --minutes 23 --workers 24 --batch 300 | tee finder.log
+          python -u enrich_sites.py --minutes 23 --workers 24 --batch 300 --pending-state .inkora-site-state/pending.enc | tee finder.log
           if grep -q "no websites left" finder.log; then echo "more=no" >> "$GITHUB_OUTPUT"; else echo "more=yes" >> "$GITHUB_OUTPUT"; fi
+      - name: Preserve encrypted pending website work
+        if: always() && hashFiles('.inkora-site-state/pending.enc') != ''
+        uses: actions/cache/save@v4
+        with:
+          # Issued sites and pending results share this AES-GCM encrypted file;
+          # its encryption key is derived from WEBHOOK_SECRET.
+          # Never upload plaintext contacts or the key as logs/artifacts. Empty
+          # journals are saved too, so an older pending batch is not resurrected.
+          path: .inkora-site-state/pending.enc
+          key: website-results-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Ask the app to check the new addresses
         if: always()
         run: |

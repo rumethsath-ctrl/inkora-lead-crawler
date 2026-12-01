@@ -1,6 +1,6 @@
 # Country-specific business lead sources
 
-The Worldwide Lead Research workflow reads these public sources and imports eligible organization listings with published websites into INKORA Desk. Filter **Country code** to see a market. The crawler keeps a confirmed page cursor per source, retries independently, and retains the publisher and data licence with each record. The GitHub Actions cache contains progress only. The established Continuous INKORA discovery schedule calls Worldwide Lead Research twice an hour.
+The Worldwide Lead Research workflow reads these public sources and imports eligible organization listings into INKORA Desk. Most adapters require a published business website. The explicitly supported UK FSA restaurant register also retains named listings without a website as **Website needed**, using the official establishment ID; these are excluded from email discovery and outreach until contact evidence is available. Filter **Country code** to see a market. The crawler keeps a confirmed page cursor per source, retries independently, and retains the publisher and data licence with each record. The worldwide research cache contains progress only. The separate email finder retains encrypted result batches for recovery when saving fails. The established Continuous INKORA discovery schedule calls Worldwide Lead Research twice an hour.
 
 ## Worldwide sources
 
@@ -29,6 +29,22 @@ Each source returns what its published dataset contains. Some remote territories
 | `FI` | Active Finnish limited companies with a registered website, across dental, legal, clinics, HVAC, hospitality, food and beauty sectors | [PRH OpenAPI](https://avoindata.prh.fi/en/info/swagger-ui) | Finnish Patent and Registration Office (PRH) and Finnish Business Information System (YTJ) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
 INKORA selects and normalizes the published fields under each provider's data terms. Each GitHub project's software licence governs that project's own code. The integration calls the published datasets and APIs directly.
+
+## Restaurant sources added on 1 December 2026
+
+These are running adapter integrations, distinct from catalogue entries and manual search shortcuts. No new paid API key is required for these public feeds. Source failures retain the acknowledged cursor and retry in a later run.
+
+| Source | What the adapter retains | Coverage and contact limits |
+| --- | --- | --- |
+| `taiwan-tourism-restaurants` | Taiwan Tourism's current RestaurantList JSON archive, stable restaurant IDs, source cuisine codes/status, own-business website and published phone | [Official dataset](https://data.gov.tw/dataset/7779), [Government Data Open Licence v1.0](https://data.gov.tw/license). Includes restaurants and other tourism food venues; not every entry is a sit-down restaurant. Permanently closed records and intermediary-only URLs are excluded. Website data proceeds to the existing contact finder. |
+| `south-tyrol-restaurants` | LTS active restaurant/café/pizzeria records, explicit Italian location, exact source record, own-business website, qualifying tags | [Open Data Hub Content API](https://github.com/noi-techpark/opendatahub-content-api), [filtering documentation](https://docs.opendatahub.com/use-data/content-api/filtering-and-sorting/), per-record public CC0 only. Generic gastronomy/winery tags alone do not qualify. |
+| `uk-fsa-food-businesses` | Official FSA establishment ID, name, address/postcode, business type and published business phone, even without a website | [FSA API catalogue](https://www.api.gov.uk/fsa/food-hygiene-ratings-scheme-fhrs/), [API](https://api.ratings.food.gov.uk/help), [OGL v3](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). Business types 1 (Restaurant/Cafe/Canteen) and 7844 (Takeaway/sandwich shop), each with independent page progress. Local-authority email/web fields belong to the regulator and are never used as restaurant contacts. |
+
+The FSA adapter reads at most one 100-record page of each unfinished business type per run. The other new adapters return at most 100 eligible records/page. Saved source IDs enable idempotent repeats. A changing upstream page can still reorder between runs; periodic rescans are necessary, and no source proves complete worldwide coverage.
+
+The existing dedicated Overture restaurant queue, Wikidata restaurant discovery, Dine Ontario, France DATAtourisme, Peru MINCETUR and Ireland Fáilte integrations remain available. The legacy core OSM route retains its existing five-market intake boundary; worldwide research remains separate.
+
+Missing-website records do not contain a guessed URL or email. The Desk shows their original record and research search links, while website/email actions remain disabled. A public listing is research evidence, not automatic campaign approval. SMTP availability, contact review, suppression and sending windows are checked by the existing outreach system.
 
 ## GitHub repository inventory
 

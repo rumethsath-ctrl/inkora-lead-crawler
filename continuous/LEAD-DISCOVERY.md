@@ -23,6 +23,10 @@ These adapters deliver leads and emit counts. Email verification and any outreac
 
 The website email finder uses [extruct](https://github.com/scrapinghub/extruct) (BSD-3-Clause) to identify published same-domain organization contact emails in Schema.org JSON-LD and Microdata on pages it already visits. Lead signals record the extraction method. Existing website parsing is the fallback.
 
+The finder atomically checkpoints each issued website batch before visiting pages, then replaces it with the collected results before submitting them to the Desk. It recovers that checkpoint before requesting more websites. Failed or incomplete acknowledgements retain the unconfirmed results and return a failure status; completed results leave an explicit empty checkpoint. This also protects legacy IDs that the Desk marks as claimed when issuing them.
+
+Checkpoints contain website and contact evidence, encrypted with AES-GCM using a key derived from the existing `WEBHOOK_SECRET` and bound to the app origin. GitHub Actions restores and saves only this encrypted file through its cache, including after a failed finder run. The cache is not permanent storage. A changed secret, changed app origin, or damaged checkpoint stops recovery without deleting the file. Keep the matching configuration and encrypted state available for recovery; do not publish plaintext exports or credentials.
+
 ## Optional nonstop cloud workers
 
 The default Docker service remains the five-market `crawler`. It reads the registry pipeline, stores positions in its existing `progress` volume, and needs `INKORA_OVERTURE_ENABLED=1` if you want that pipeline to use Overture. The `worldwide` profile adds the worldwide research collector and the public website finder. Run these services on a Linux cloud server with a durable disk and Docker Compose.
@@ -37,9 +41,13 @@ docker compose -f compose.worker.yaml --profile worldwide logs --tail 100 worldw
 
 Include `crawler` on the first line only if this host also owns the five-market registry pipeline. The worldwide collector uses four shards by default and runs them one at a time. Each shard writes an independent checkpoint in the named `inkora-worldwide-progress` volume. Keep `INKORA_WORLDWIDE_SHARDS` stable when resuming. Changing the count opens a different checkpoint directory. GitHub's cached checkpoints are separate from the Docker volume. On a fresh volume the crawler begins at the start of its source queues, and the Desk deduplicates repeat research records.
 
-The website finder resumes from the Desk's private queue. Its host volume holds the lock, while the Desk retains pending and finished work across cloud restarts. Both services start again automatically after typical Docker restarts. A failed task retries with a delay up to 10 minutes. Successful tasks are eligible again after two minutes. A worldwide shard is capped at 20 minutes and a website finder process at 14 minutes. Logs show the last finished task and its exit status. The workers collect and store research and contact evidence. Outreach remains a separate reviewed workflow.
+The website finder stores its lock and encrypted `pending.enc` checkpoint in the named `inkora-website-finder-state` volume mounted at `/data`. The worker passes `/data/pending.enc` explicitly; a custom `--state-dir` moves the checkpoint with that directory. Interrupted page checks recrawl their saved batch, and interrupted result saves replay the saved results before any new queue request. The Desk retains acknowledged results. Keep this volume across container replacement and restarts.
+
+Both services start again automatically after typical Docker restarts. A failed task retries with a delay up to 10 minutes. Successful tasks are eligible again after two minutes. A worldwide shard is capped at 20 minutes and a website finder process at 14 minutes. Logs show the last finished task and its exit status. The workers collect and store research and contact evidence. Outreach remains a separate reviewed workflow.
 
 ### Hand off running jobs
+
+Complete and acknowledge any pending website batch on its current runtime before handoff. GitHub's encrypted cache and the VM's named volume are separate stores; a fresh runtime cannot recover an unfinished checkpoint that remains only on the other runtime. Preserve the original checkpoint and matching secret if a batch still needs recovery.
 
 Choose one production runtime per job. Set the GitHub Actions repository variable `INKORA_WORLDWIDE_RUNTIME` to `vm` before starting the VM workers. This skips the production jobs in **Worldwide lead research** and **Email finder** and stops the legacy watchdog from dispatching them. Wait until existing runs of the matching jobs finish or cancel their queued runs before starting the VM. If moving the five-market registry pipeline too, also pause **Continuous INKORA discovery**.
 
