@@ -60,16 +60,20 @@ jobs:
           path: .inkora-site-state/pending.enc
           key: website-results-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Ask the app to check the new addresses
-        if: always()
+        if: steps.find.outcome == 'success'
         run: |
-          code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=verify")
-          echo "HTTP $code"; head -c 600 answer.json; echo
-          # check the rest of the waiting addresses: up to 3,000 per call, until none are left (at most 20 calls)
-          for i in $(seq 1 20); do
-            grep -q '"checked":0' answer.json && break
-            grep -q '"nothing_to_check"' answer.json && break
-            curl -sS -o answer.json --max-time 90 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=verify" || break
-            echo "verify $i: $(head -c 300 answer.json)"
+          # Leave queued verification work intact during an outage or timeout.
+          for i in $(seq 1 4); do
+            if ! code=$(curl -sS -o answer.json -w "%{http_code}" --max-time 45 -H "X-Inkora-Secret: $WEBHOOK_SECRET" "$VERCEL_APP_URL/api/cron/run?jobs=verify"); then
+              echo "::warning::Verification request timed out. The next run will retry."
+              break
+            fi
+            if [[ "$code" != "200" ]] || ! jq -e '.results.verify.ok == true' answer.json >/dev/null 2>&1; then
+              echo "::warning::Verification is unavailable (HTTP $code). The next run will retry."
+              break
+            fi
+            echo "verify $i: $(jq -c '.results.verify | {checked,valid,risky,invalid}' answer.json)"
+            if jq -e '.results.verify.checked == 0' answer.json >/dev/null; then break; fi
           done
     outputs:
       more: ${{ steps.find.outputs.more }}
