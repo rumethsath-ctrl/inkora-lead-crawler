@@ -22,8 +22,6 @@ jobs:
   find:
     runs-on: ubuntu-latest
     timeout-minutes: 29
-    outputs:
-      saved: ${{ steps.discover.outputs.saved }}
     env:
       VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
       WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
@@ -37,21 +35,8 @@ jobs:
       - name: Check Places schema compatibility
         run: python -m unittest test_overture_compat
       - name: Find businesses in the Overture places data
-        id: discover
         env:
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           if [ "$DRY_RUN" = "true" ]; then extra="--dry-run"; else extra=""; fi
           python -u overture_crawler.py --cities 12 --minutes 22 $extra
-  next:
-    needs: find
-    if: needs.find.result == 'success' && !inputs.dry_run && github.ref == 'refs/heads/main' && needs.find.outputs.saved != '' && needs.find.outputs.saved != '0'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions:
-      actions: write
-    steps:
-      - name: Start the email finder for the new websites
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run email-finder.yml --repo "$GITHUB_REPOSITORY" --ref main

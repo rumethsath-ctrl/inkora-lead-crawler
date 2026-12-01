@@ -1,8 +1,7 @@
 # File: .github/workflows/lead-crawler.yml
 # Runs the lead crawler in GitHub's cloud (no laptop) and sends what it finds to the Inkorareceptionist app.
 # Repository secrets needed:  VERCEL_APP_URL  and  WEBHOOK_SECRET
-# Public repository: GitHub Actions minutes are free. It runs every 30 minutes for about 25 minutes, so it is almost always crawling. Nothing found is stored in the
-# repository or kept as a downloadable file: everything goes straight to the app.
+# The crawler uses bounded runs with a scheduled fallback. Results go directly to the app.
 name: Lead crawler
 on:
   workflow_dispatch:
@@ -27,6 +26,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/lead-crawler.yml'
+      - 'tools/dispatch_if_idle.sh'
+      - 'oss_crawler.py'
   schedule:
     - cron: "7,37 * * * *"
 concurrency:
@@ -35,26 +36,26 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  worldwide-watchdog:
+  discovery-watchdog:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
+      contents: read
       actions: write
     steps:
-      - name: Resume worldwide discovery if its schedule was missed
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resume discovery and enrichment after a missed schedule
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          recent=$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
-          active=$(date -u -d '50 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
-          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow worldwide-discovery.yml --branch main --limit 12 --json status,createdAt)
-          if jq -e --arg recent "$recent" --arg active "$active" \
-            'any(.[]; .createdAt >= $recent or (.status != "completed" and .createdAt >= $active))' <<<"$runs" >/dev/null; then
-            echo "Worldwide discovery already ran or is active."
-          else
-            gh workflow run worldwide-discovery.yml --repo "$GITHUB_REPOSITORY" --ref main
-          fi
+          failed=0
+          for workflow in worldwide-discovery.yml continuous-discovery.yml email-finder.yml; do
+            bash tools/dispatch_if_idle.sh "$workflow" 40 || failed=1
+          done
+          exit "$failed"
 
   crawl:
     runs-on: ubuntu-latest
@@ -81,7 +82,7 @@ jobs:
             exit 1
           fi
       - name: Find leads (the crawler sends them to the app itself)
-        run: python -u oss_crawler.py --country ALL --industry "${INDUSTRY:-auto}" --cities "$CITIES" --limit "$LIMIT" --industries 3 --workers 16 --delay 0.5 --budget-min 23 --csv leads.csv
+        run: python -u oss_crawler.py --country ALL --industry "${INDUSTRY:-auto}" --offset "$GITHUB_RUN_NUMBER" --cities "$CITIES" --limit "$LIMIT" --industries 3 --workers 16 --delay 0.5 --budget-min 23 --csv leads.csv
       - name: Ask the app to process the new leads
         if: always()
         continue-on-error: true
@@ -106,8 +107,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       actions: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Start the next run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -115,8 +120,7 @@ jobs:
           RECOVERY_ATTEMPT: ${{ inputs.recovery_attempt || '0' }}
         run: |
           if [ "$COLLECTION_RESULT" = 'success' ]; then
-            gh workflow run lead-crawler.yml --repo "$GITHUB_REPOSITORY" --ref main
-            gh workflow run email-finder.yml --repo "$GITHUB_REPOSITORY" --ref main
+            bash tools/dispatch_if_idle.sh lead-crawler.yml 0
             exit
           fi
           case "$RECOVERY_ATTEMPT" in
@@ -124,7 +128,7 @@ jobs:
             *) echo "Collection retries exhausted. The scheduled run can start again."; exit 0 ;;
           esac
           sleep 120
-          gh workflow run lead-crawler.yml --repo "$GITHUB_REPOSITORY" --ref main -f recovery_attempt="$attempt"
+          bash tools/dispatch_if_idle.sh lead-crawler.yml 0 -f recovery_attempt="$attempt"
 
   # GitHub switches off scheduled workflows in a public repository after 60 days without a commit.
   # This keeps the crawler always on: when the last commit is older than 40 days it adds an empty one.

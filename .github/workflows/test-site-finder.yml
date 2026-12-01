@@ -11,6 +11,9 @@ on:
       - 'enrich_sites.py'
       - 'requirements-site-email.txt'
       - 'test_site_structured_contacts.py'
+      - 'test_oss_crawler.py'
+      - 'tools/dispatch_if_idle.sh'
+      - 'tools/test_dispatch_if_idle.sh'
 permissions:
   contents: read
 jobs:
@@ -27,4 +30,6 @@ jobs:
       - name: Install metadata parsing dependencies
         run: python -m pip install --requirement requirements-site-email.txt
       - name: Test public website contact discovery
-        run: python -m unittest test_site_structured_contacts.py
+        run: python -m unittest test_site_structured_contacts.py test_oss_crawler.py
+      - name: Verify recovery and skip duplicate cloud dispatches
+        run: bash tools/test_dispatch_if_idle.sh

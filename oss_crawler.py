@@ -22,6 +22,7 @@ import re
 import socket
 import sys
 import time
+from collections.abc import Iterator
 from datetime import date, datetime, timezone
 from urllib.parse import quote, urljoin, urlparse, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
@@ -434,6 +435,20 @@ def rotate(names: list[str], count: int, offset: int) -> list[str]:
     return [names[(start + i) % len(names)] for i in range(count)]
 
 
+def crawl_jobs(countries: list[str], industries: list[str], city: str, count: int, offset: int) -> Iterator[tuple[str, str, str]]:
+    """Visit the same city position across countries before starting the next position."""
+    if not countries:
+        return
+    first = offset % len(countries)
+    ordered = countries[first:] + countries[:first]
+    cities = {country: [city] if city else rotate(list(CITIES[country]), count, offset) for country in ordered}
+    for position in range(max(map(len, cities.values()), default=0)):
+        for industry in industries:
+            for country in ordered:
+                if position < len(cities[country]):
+                    yield country, cities[country][position], industry
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Find local business leads from OpenStreetMap and send them to the Inkorareceptionist app.")
     ap.add_argument("--country", default="ALL", help="US, GB, AU, CA, AE or ALL")
@@ -442,7 +457,7 @@ def main() -> int:
     ap.add_argument("--cities", type=int, default=2, help="how many cities per country in this run")
     ap.add_argument("--limit", type=int, default=25, help="businesses per city")
     ap.add_argument("--delay", type=float, default=1.0, help="seconds to wait between websites")
-    ap.add_argument("--offset", type=int, default=-1, help="rotation position (default: changes every 6 hours)")
+    ap.add_argument("--offset", type=int, default=-1, help="rotation position (default: changes every 30 minutes)")
     ap.add_argument("--csv", default="", help="CSV file to write (default: leads_<date>.csv)")
     ap.add_argument("--import-csv", default="", help="send the businesses in this CSV (business_name, industry, country, city, website, email, phone, source_refs) to the app and stop")
     ap.add_argument("--industries", type=int, default=1, help="how many industries per run when --industry auto (rotates)")
@@ -477,38 +492,33 @@ def main() -> int:
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M")
     csv_path = args.csv or f"leads_{date.today().isoformat()}.csv"
     all_leads, failed, done = [], 0, 0
-    jobs = [(industry, country) for industry in industries for country in countries]
-    for industry, country in jobs:
-        names = list(CITIES[country])
-        chosen = [args.city] if args.city else rotate(names, max(1, args.cities), offset)
-        for city in chosen:
-            if over():
-                break
-            if city not in CITIES[country]:
-                log(f"{country} {city}: not in the built-in city list, left out")
-                continue
-            log(f"{country} / {city} / {industry}")
+    for country, city, industry in crawl_jobs(countries, industries, args.city, max(1, args.cities), offset):
+        if over():
+            log(f"time budget of {args.budget_min:g} minutes reached: stopped before starting another city")
+            break
+        if city not in CITIES[country]:
+            log(f"{country} {city}: not in the built-in city list, left out")
+            continue
+        log(f"{country} / {city} / {industry}")
+        try:
+            found = discover(country, city, industry, max(1, min(args.limit, 200)))
+        except Exception as err:
+            failed += 1
+            log(f"    map search failed: {str(err)[:160]}")
+            continue
+        done += 1
+        with ThreadPoolExecutor(max_workers=max(1, min(args.workers, 32))) as pool:
+            leads = list(pool.map(lambda lead: enrich(lead, args.delay), found))
+        with_email = sum(1 for lead in leads if lead.get("email"))
+        log(f"    {len(leads)} businesses with a website, {with_email} with a public email")
+        all_leads.extend(leads)
+        if leads and not args.dry_run:
             try:
-                found = discover(country, city, industry, max(1, min(args.limit, 200)))
+                log("    sent to the app: " + json.dumps(send(app, secret, f"{stamp}-{country.lower()}-{industry}", leads)))
             except Exception as err:
                 failed += 1
-                log(f"    map search failed: {str(err)[:160]}")
-                continue
-            done += 1
-            with ThreadPoolExecutor(max_workers=max(1, min(args.workers, 32))) as pool:
-                leads = list(pool.map(lambda lead: enrich(lead, args.delay), found))
-            with_email = sum(1 for lead in leads if lead.get("email"))
-            log(f"    {len(leads)} businesses with a website, {with_email} with a public email")
-            all_leads.extend(leads)
-            if leads and not args.dry_run:
-                try:
-                    log("    sent to the app: " + json.dumps(send(app, secret, f"{stamp}-{country.lower()}-{industry}", leads)))
-                except Exception as err:
-                    failed += 1
-                    log(f"    sending failed: {str(err)[:160]}")
-            time.sleep(3)
-    if over():
-        log(f"time budget of {args.budget_min:g} minutes reached: stopped starting new cities; everything found was sent")
+                log(f"    sending failed: {str(err)[:160]}")
+        time.sleep(3)
     columns = ["business_name", "industry", "country", "region", "city", "website", "email", "email_status", "phone", "score", "source_ref"]
     new_file = not os.path.exists(csv_path)
     with open(csv_path, "a", newline="", encoding="utf-8-sig") as fh:
@@ -526,4 +536,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-
