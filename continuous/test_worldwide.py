@@ -16,10 +16,12 @@ from test_peru_hospitality_source import PeruHospitalityTests
 from test_south_tyrol_food_source import SouthTyrolFoodTests
 from test_taiwan_food_source import TaiwanFoodTests
 from test_uk_food_source import UKFoodTests
-from overture_source import Area, OverturePlacesSource, OvertureQueryError, normalize, region_files
+from overture_source import (COMMERCIAL_CATEGORIES, Area, OverturePlacesSource, OvertureQueryError,
+                             normalize, region_files)
 from world_regions import _overlaps
-from worldwide import (RESTAURANT_SOURCE, RETAINED_FOOD_SOURCE, areas, main, places, publish, registry_pages,
-                       restaurant_areas, restaurant_source, retained_food_listing, sharded_source, verify_saved)
+from worldwide import (COMMERCIAL_SOURCE, RESTAURANT_SOURCE, RETAINED_FOOD_SOURCE, areas, commercial_source,
+                       main, places, publish, registry_pages, research_areas, restaurant_source, retained_food_listing,
+                       sharded_source, verify_saved)
 
 
 class WorldwideTests(unittest.TestCase):
@@ -110,14 +112,14 @@ class WorldwideTests(unittest.TestCase):
         ]
         with patch("worldwide.world_regions", return_value=baseline), \
                 patch("worldwide.extended_regions", return_value=extra):
-            regions = restaurant_areas()
+            regions = research_areas()
         self.assertEqual(len(regions), 4)
         self.assertEqual(regions[0].city, "Original label")
         self.assertEqual({region.country for region in regions}, {"US", "LK", "JP"})
         self.assertIn(Area(*extra[-1]), regions)
 
     def test_restaurant_shards_cover_all_geography_with_food_categories_only(self):
-        regions = restaurant_areas()
+        regions = research_areas()
         self.assertTrue({"US", "GB", "CA", "AU", "AE"} <= {region.country for region in regions})
         covered = []
         for shard in range(4):
@@ -126,6 +128,81 @@ class WorldwideTests(unittest.TestCase):
             covered.extend(source.areas)
         self.assertCountEqual(covered, regions)
         self.assertEqual(len(covered), len({(area.country, area.bbox) for area in covered}))
+
+    def test_commercial_shards_cover_configured_geography_and_use_published_roots(self):
+        search_areas = research_areas()
+        self.assertTrue({"US", "GB", "CA", "AU", "AE"} <= {area.country for area in search_areas})
+        covered = []
+        for shard in range(4):
+            source = commercial_source({}, shard, 4)
+            self.assertEqual(set(source.categories), set(COMMERCIAL_CATEGORIES))
+            self.assertNotIn("community_and_government", source.categories)
+            self.assertNotIn("geographic_entities", source.categories)
+            self.assertEqual(source.page_size, 100)
+            self.assertTrue(source.use_index)
+            covered.extend(source.areas)
+        self.assertCountEqual(covered, search_areas)
+        self.assertEqual(len(covered), len({(area.country, area.bbox) for area in covered}))
+
+    def test_commercial_scan_preserves_other_queue_positions(self):
+        state = {
+            key: {"queue": key + "-fixture", "next": 7, "positions": {"3": "existing-page"}, "done": [2]}
+            for key in ("places", "expanded_places", "industry_places", "restaurant_places")
+        }
+        previous = deepcopy(state)
+        state["commercial_places"] = {
+            "queue": "commercial-fixture", "next": 0, "positions": {"0": "old-page"}, "done": [],
+        }
+        rows = [{"website": "https://store.example.org"}]
+        source = SimpleNamespace(
+            queue_id="commercial-fixture", areas=[SimpleNamespace(country="US")],
+            fetch=Mock(return_value=(rows, json.dumps(["commercial-fixture", 0, "next-page"]), False)),
+        )
+        deliver = Mock(return_value={"received": 1, "saved": 1, "inserted": 1, "updated": 0})
+        with redirect_stdout(io.StringIO()):
+            result = places(state, source, 1, deliver, Mock(), key="commercial_places",
+                            label="Commercial places", source_name=COMMERCIAL_SOURCE)
+        self.assertEqual(result, (1, 1))
+        self.assertEqual(json.loads(source.fetch.call_args.args[0]), ["commercial-fixture", 0, "old-page"])
+        self.assertEqual(state["commercial_places"]["positions"], {"0": "next-page"})
+        self.assertEqual({key: state[key] for key in previous}, previous)
+        deliver.assert_called_once_with(COMMERCIAL_SOURCE, rows)
+
+    def test_commercial_dry_run_counts_candidates_without_uploading_or_checkpointing(self):
+        output = io.StringIO()
+
+        def collect(_state, _source, runs, deliver, persist, **options):
+            self.assertEqual(runs, 1)
+            if options.get("key") == "commercial_places":
+                self.assertEqual(options["source_name"], COMMERCIAL_SOURCE)
+                deliver(COMMERCIAL_SOURCE, [{}, {}])
+                persist({})
+            return 1, 1
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("sys.argv", ["worldwide.py", "--state", str(Path(directory) / "state.json"),
+                                   "--areas", "1", "--extended-areas", "0", "--shard", "1", "--shards", "4",
+                                   "--commercial-areas", "1", "--dry-run"]), \
+                patch("worldwide.places", side_effect=collect) as places_call, \
+                patch("worldwide.publish") as publisher, patch("worldwide.checkpoint") as checkpoint, \
+                redirect_stdout(output):
+            self.assertEqual(main(), 0)
+        self.assertEqual(places_call.call_count, 2)
+        publisher.assert_not_called()
+        checkpoint.assert_not_called()
+        self.assertIn("Commercial dry run: candidates=2", output.getvalue())
+
+    def test_commercial_normalization_keeps_existing_industry_labels_and_attribution(self):
+        area = Area("US", "Austin", (-97.8, 30.2, -97.7, 30.3))
+        record = ("11111111-1111-1111-1111-111111111111", "Store", "grocery_store",
+                  {"primary": "supermarket", "hierarchy": ["shopping", "grocery_store", "supermarket"]},
+                  {"locality": "Austin"}, ["https://store.example.org"], [], None, [{"provider": "meta"}])
+        result = normalize(record, area, "2026-11-18.0", broad_industries=True)
+        self.assertEqual(result["industry"], "Grocery Store")
+        self.assertEqual(result["signals"]["overture_providers"], {"meta": "CDLA-Permissive-2.0"})
+        self.assertEqual(normalize(record, area, "2026-11-18.0")["industry"], "grocery_store")
+        dental = record[:2] + ("dental_clinic", {"primary": "dental_clinic", "hierarchy": ["health_care", "dental_clinic"]}) + record[4:]
+        self.assertEqual(normalize(dental, area, "2026-11-18.0", broad_industries=True)["industry"], "Dental Clinics")
 
     def test_restaurant_scan_resumes_its_page_without_changing_existing_queue_positions(self):
         state = {

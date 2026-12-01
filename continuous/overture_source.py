@@ -65,6 +65,21 @@ ADDITIONAL_INDUSTRY_CATEGORIES = {
     "Travel": ("travel_agent", "tour_operator"),
     "Wellness": ("spa", "massage_therapy"),
 }
+# Overture Maps Foundation taxonomy (CC BY 4.0). Select the ten commercial-oriented roots
+# published in the 2026-10-21.0 taxonomy CSV and the November 2026 Places guide.
+# https://docs.overturemaps.org/guides/places/#category-taxonomy
+COMMERCIAL_CATEGORIES = {
+    "arts_and_entertainment": "Arts and Entertainment",
+    "education": "Education",
+    "food_and_drink": "Food and Drink",
+    "health_care": "Health Care",
+    "lifestyle_services": "Lifestyle Services",
+    "lodging": "Lodging",
+    "services_and_business": "Services and Business",
+    "shopping": "Shopping",
+    "sports_and_recreation": "Sports and Recreation",
+    "travel_and_transportation": "Travel and Transportation",
+}
 INDUSTRY_BY_CATEGORY = {
     category: industry
     for industry, categories in (INDUSTRY_CATEGORIES | ADDITIONAL_INDUSTRY_CATEGORIES).items()
@@ -247,7 +262,7 @@ def attribution(sources):
     return origins
 
 
-def normalize(record, area, release):
+def normalize(record, area, release, *, broad_industries=False):
     identifier, name, basic, taxonomy, address, sites, emails, phone, sources = record
     website = public_website(sites)
     origins = attribution(sources)
@@ -258,7 +273,11 @@ def normalize(record, area, release):
         taxonomy.get("primary"), *reversed(taxonomy.get("hierarchy") or ()),
         basic, *(taxonomy.get("alternates") or ()),
     )
-    industry = next((INDUSTRY_BY_CATEGORY[label] for label in labels if label in INDUSTRY_BY_CATEGORY), basic)
+    industry = next((INDUSTRY_BY_CATEGORY[label] for label in labels if label in INDUSTRY_BY_CATEGORY), None)
+    if not industry and broad_industries:
+        category = basic or taxonomy.get("primary")
+        if isinstance(category, str) and CATEGORY.fullmatch(category):
+            industry = COMMERCIAL_CATEGORIES.get(category) or category.replace("_", " ").title()
     address = address or {}
     data_licenses = {license_id: LICENSE_URLS[license_id] for license_id in sorted(set(origins.values()))}
     signals = {
@@ -275,7 +294,7 @@ def normalize(record, area, release):
     }
     return {
         "business_name": name,
-        "industry": industry or "Business",
+        "industry": industry or basic or "Business",
         "country": area.country,
         "region": address.get("region") or "",
         "city": address.get("locality") or area.city,
@@ -359,7 +378,11 @@ class OverturePlacesSource:
                 self.path, area, after_id, self.categories, self.min_confidence,
                 self.page_size + 1, connection=self.connection,
             )
-        rows = [row for record in records[:self.page_size] if (row := normalize(record, area, self.release))]
+        broad_industries = any(category in COMMERCIAL_CATEGORIES for category in self.categories)
+        rows = [
+            row for record in records[:self.page_size]
+            if (row := normalize(record, area, self.release, broad_industries=broad_industries))
+        ]
         if len(records) > self.page_size:
             return rows, json.dumps((self.queue_id, index, records[self.page_size - 1][0])), False
         if index + 1 < len(self.areas):

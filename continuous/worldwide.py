@@ -27,7 +27,8 @@ from netherlands_education_source import netherlands_education_leads
 from new_zealand_source import new_zealand_leads
 from norway_source import norway_leads
 from ny_health_source import ny_health_leads
-from overture_source import ADDITIONAL_INDUSTRY_CATEGORIES, Area, OverturePlacesSource, OvertureQueryError
+from overture_source import (ADDITIONAL_INDUSTRY_CATEGORIES, COMMERCIAL_CATEGORIES, Area,
+                             OverturePlacesSource, OvertureQueryError)
 from peru_hospitality_source import peru_hospitality_leads
 from portugal_rnet_source import portugal_rnet_leads
 from ror_source import ror_leads
@@ -44,6 +45,7 @@ from oss_crawler import ALLOWED, RejectLeadRedirects
 
 PRIORITY = ("LK", "IN", "SG", "DE", "ZA", "JP", "FR", "NL", "NZ", "BR")
 RESTAURANT_SOURCE = "restaurant-overture"
+COMMERCIAL_SOURCE = "commercial-overture"
 LEAD_FIELDS = ("business_name", "country", "city", "region", "industry", "website", "phone", "source_ref", "signals",
                "source_record_id", "address", "postcode", "contact_status")
 RETAINED_FOOD_SOURCE = "uk-fsa-food-businesses"
@@ -82,7 +84,7 @@ def areas():
     return tuple(prioritized + [area for area in available if area not in prioritized])
 
 
-def restaurant_areas():
+def research_areas():
     """Keep every distinct baseline and extended footprint, including intake markets."""
     unique = {}
     for region in chain(world_regions(), extended_regions()):
@@ -219,9 +221,16 @@ def sharded_source(state, key, regions, shard, shard_count, **options):
 
 def restaurant_source(state, shard, shard_count):
     return sharded_source(
-        state, "restaurant_places", restaurant_areas(), shard, shard_count,
+        state, "restaurant_places", research_areas(), shard, shard_count,
         categories=ADDITIONAL_INDUSTRY_CATEGORIES["Restaurants & Cafés"],
         page_size=100, timeout=50, use_index=True,
+    )
+
+
+def commercial_source(state, shard, shard_count):
+    return sharded_source(
+        state, "commercial_places", research_areas(), shard, shard_count,
+        categories=COMMERCIAL_CATEGORIES, page_size=100, timeout=50, use_index=True,
     )
 
 
@@ -342,6 +351,8 @@ def main():
     parser.add_argument("--industry-areas", type=int, choices=range(0, 5), default=0)
     parser.add_argument("--restaurant-areas", type=int, choices=range(0, 5), default=0,
                         help="Restaurant-only pages per shard, with independent saved positions")
+    parser.add_argument("--commercial-areas", type=int, choices=range(0, 5), default=0,
+                        help="Broad commercial pages per shard, with independent saved positions")
     parser.add_argument("--shard", type=int, choices=range(8), default=0)
     parser.add_argument("--shards", type=int, choices=range(1, 9), default=1)
     mode = parser.add_mutually_exclusive_group()
@@ -376,7 +387,22 @@ def main():
                 return 0
             print("INKORA research storage did not acknowledge the readiness check", flush=True)
         except Exception as error:
-            print(f"INKORA research storage readiness: {error_tag(error)}", flush=True)
+            detail = ""
+            if isinstance(error, HTTPError) and error.code == 503 and error.fp is not None:
+                try:
+                    diagnostic = json.loads(error.read(1024))
+                    if isinstance(diagnostic, dict):
+                        reason = diagnostic.get("storage_reason")
+                        status = diagnostic.get("storage_status")
+                        if reason in ("config_missing", "config_invalid", "bucket_lookup", "bucket_create",
+                                      "bucket_public", "bucket_invalid", "storage_transport"):
+                            detail = f" ({reason}"
+                            if type(status) is int and 400 <= status <= 599:
+                                detail += f", status={status}"
+                            detail += ")"
+                except (OSError, ValueError):
+                    pass
+            print(f"INKORA research storage readiness: {error_tag(error)}{detail}", flush=True)
         return 1
     state = {} if args.dry_run else resume(args.state)
     source = sharded_source(state, "places", areas(), args.shard, args.shards,
@@ -386,12 +412,16 @@ def main():
                                   args.shard, args.shards, page_size=100, timeout=50, use_index=True)
     totals = {"received": 0, "saved": 0, "inserted": 0, "updated": 0}
     restaurant_totals = dict(totals)
+    commercial_totals = dict(totals)
+    per_source = {RESTAURANT_SOURCE: restaurant_totals, COMMERCIAL_SOURCE: commercial_totals}
 
     def deliver(name, rows):
         if args.dry_run:
+            if name == COMMERCIAL_SOURCE:
+                commercial_totals["received"] += len(rows)
             return {"saved": 0, "inserted": 0, "updated": 0}
         counts = publish(app, secret, name, rows)
-        targets = (totals, restaurant_totals) if name == RESTAURANT_SOURCE else (totals,)
+        targets = (totals, per_source[name]) if name in per_source else (totals,)
         for target in targets:
             for key, value in counts.items():
                 target[key] = None if target[key] is None or value is None else target[key] + value
@@ -428,6 +458,17 @@ def main():
                               source_name=RESTAURANT_SOURCE))
         print(f"Restaurant totals: received={restaurant_totals['received']} "
               f"{delivery_summary(restaurant_totals)}", flush=True)
+    if args.commercial_areas:
+        commercial = commercial_source(state, args.shard, args.shards)
+        print(f"Commercial queue: {len(commercial.areas)} seeded areas across "
+              f"{len({item.country for item in commercial.areas})} markets", flush=True)
+        results.append(places(state, commercial, args.commercial_areas, deliver, persist,
+                              key="commercial_places", label="Commercial places", source_name=COMMERCIAL_SOURCE))
+        if args.dry_run:
+            print(f"Commercial dry run: candidates={commercial_totals['received']}", flush=True)
+        else:
+            print(f"Commercial totals: received={commercial_totals['received']} "
+                  f"{delivery_summary(commercial_totals)}", flush=True)
     print(f"Collector totals: received={totals['received']} {delivery_summary(totals)}", flush=True)
     return int(any(attempted for attempted, _ in results) and not any(succeeded for _, succeeded in results))
 

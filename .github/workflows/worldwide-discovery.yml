@@ -78,7 +78,7 @@ jobs:
         id: collect
         run: >
           python -u continuous/worldwide.py --state .inkora-research-state/progress.json
-          --shard ${{ matrix.shard }} --shards 4 --areas 6 --extended-areas 8 --industry-areas 2 --restaurant-areas 2
+          --shard ${{ matrix.shard }} --shards 4 --areas 6 --extended-areas 8 --industry-areas 2 --restaurant-areas 2 --commercial-areas 1
       - name: Preserve completed positions
         if: always() && (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') && hashFiles('.inkora-research-state/progress.json') != ''
         uses: actions/cache/save@v4
@@ -90,4 +90,4 @@ jobs:
         run: python -u continuous/worldwide.py --verify --state .inkora-research-state/progress.json
       - name: Count public business data without importing
         if: matrix.shard == 0 && inputs.dry_run == true
-        run: python -u continuous/worldwide.py --dry-run --state .inkora-research-state/unused.json --restaurant-areas 2
+        run: python -u continuous/worldwide.py --dry-run --state .inkora-research-state/unused.json --restaurant-areas 2 --commercial-areas 1

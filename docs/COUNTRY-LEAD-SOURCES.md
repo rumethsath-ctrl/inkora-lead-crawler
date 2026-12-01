@@ -12,6 +12,39 @@ The Worldwide Lead Research workflow reads these public sources and imports elig
 
 Each source returns what its published dataset contains. Some remote territories have no suitable city area or business listings. The search queues track geographic reach and do not represent a count of businesses.
 
+## Sector coverage
+
+Use the [UN ISIC Rev. 5 sections](https://unstats.un.org/unsd/classifications/Econ/isic) as a coverage checklist. The examples below are INKORA sales segments. A place category can help find a business, while a declared activity code or a business website gives better evidence of what the organization does.
+
+| ISIC section | Businesses and organizations to research | Discovery coverage |
+| --- | --- | --- |
+| A | Farms, fisheries, forestry and agricultural services | Business and licensing registers are the main source for production sites. |
+| B | Mining, quarrying and extraction contractors | Business, permit and licence registers are the main source. |
+| C | Manufacturers, fabricators, workshops and industrial equipment companies | Use industry-coded registers. Maps can find offices and workshops with public listings. |
+| D | Electricity, gas and district-energy companies | Use utility licences and organization websites. |
+| E | Water, waste collection, recycling and remediation companies | Use service-provider and environmental registers for completeness. |
+| F | Builders, HVAC, plumbers, electricians, roofers and contractors | Core map categories, wider map categories and the French ADEME RGE register. |
+| G | Retailers, wholesalers, showrooms and vehicle dealers | Wider shopping categories, dedicated automotive categories and trade registers. |
+| H | Couriers, freight companies, movers, warehousing and transport operators | Wider transport categories, dedicated couriers and operator registers. |
+| I | Hotels, short-stay accommodation, restaurants, cafés and takeaways | Dedicated maps and national or regional food and lodging registers. |
+| J | Publishers, newsrooms, broadcasters and production studios | Wider business categories and media directories where reuse terms allow research. |
+| K | Software, IT support, telecoms and computing services | Wider business categories and company registers. Online-only companies often lack a map listing. |
+| L | Banks, lenders, insurance brokers and financial advisers | Dedicated insurance and adviser categories. Regulated firms can also be researched through the relevant registers. |
+| M | Real estate agencies, property managers and building leasing | Dedicated real estate and property management categories. |
+| N | Law firms, accountants, consultants, architects, veterinary clinics and laboratories | Dedicated professional categories and applicable professional directories. Check each directory's reuse terms. |
+| O | Staffing firms, cleaning services, security, rentals and travel agencies | Dedicated services and travel categories plus wider business categories. |
+| P | Public agencies and municipal services | Public directories and procurement for institutional research. |
+| Q | Schools, colleges, training providers and tutoring | Education map categories and country education directories. |
+| R | Dental and medical clinics, hospitals, care homes and social services | Dedicated healthcare categories and public health directories. |
+| S | Gyms, sports clubs, event venues, museums and entertainment venues | Dedicated facilities and wider recreation and entertainment categories. |
+| T | Salons, med spas, wellness providers, funeral services and repair businesses | Dedicated beauty, wellness, funeral and repair categories plus wider service categories. |
+| U | Household activities | Private households are outside the business lead queue. Independently registered home-service businesses fall under their service activity. |
+| V | International organizations and diplomatic bodies | Official institution directories for institutional research. |
+
+**Sales priority.** Start with organizations that take bookings, serve after-hours callers, or route high volumes of calls. This includes clinics, dental practices, med spas, vets, trades, property managers, law firms, hotels, restaurants and automotive services. Research each company's published contact, region and service before outreach.
+
+**Free worldwide tool.** [Overture Maps Places](https://docs.overturemaps.org/guides/places/) supplies public place listings through its dated open dataset. [DuckDB](https://duckdb.org/docs/stable/guides/network_cloud_storage/amazon_s3.html) reads the indexed tiles without a paid lead-data key. The broader commercial search supplements the priority search across configured city footprints. Leads still need a valid business website, licence evidence and a research review. Business-register coverage varies by jurisdiction. An area in the queue provides a search target and can return zero eligible rows.
+
 ## Country directories
 
 | Code | Coverage | GitHub project or tool | Official data and terms |
