@@ -24,6 +24,7 @@ on:
       - 'continuous/test_uk_food_source.py'
       - 'continuous/test_france_rge_source.py'
       - 'continuous/test_ny_health_source.py'
+      - 'continuous/test_portugal_rnet_source.py'
 permissions:
   contents: read
 concurrency:
@@ -58,6 +59,8 @@ jobs:
         run: python -m unittest discover -s continuous -p 'test_france_rge_source.py'
       - name: Verify the New York healthcare source
         run: python -m unittest discover -s continuous -p 'test_ny_health_source.py'
+      - name: Verify the Portugal lodging source
+        run: python -m unittest discover -s continuous -p 'test_portugal_rnet_source.py'
       - name: Check authenticated INKORA research storage
         if: inputs.dry_run != true
         run: python -u continuous/worldwide.py --probe --state .inkora-research-state/progress.json
