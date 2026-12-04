@@ -21,6 +21,12 @@ Open **Continuous INKORA discovery** in Actions and run it with `dry_run` to fet
 
 These adapters deliver leads and emit counts. Email verification and any outreach remain under INKORA's existing separate jobs.
 
+## Restaurant-source boundary
+
+The restaurant queue uses only the licensed official registers listed below and Overture's attributed Places data. The UK Food Standards Agency register is the only source permitted to retain a name-and-location record without a website; it is marked `Website needed` and is never placed in the email finder queue. Its stable FHRS ID, official record URL, licence and attribution are retained as provenance. A business website may be accepted only when the source publishes that business's own URL or when a separately reviewed, provenance-bearing match is supplied; directory, social-network and search-result URLs are rejected. The crawler does not infer email addresses from business names.
+
+Each restaurant page now writes a bounded geographic coverage event into the existing progress checkpoint: source, country, city, outcome, candidate count, acknowledged save count, retry count and time. It contains no lead, website, phone or email data. "Covered" means a source page was checked, never that every restaurant in the city or country has been found. A failure remains queued for the existing ten-minute retry.
+
 The website email finder uses [extruct](https://github.com/scrapinghub/extruct) (BSD-3-Clause) to identify published same-domain organization contact emails in Schema.org JSON-LD and Microdata on pages it already visits. Lead signals record the extraction method. Existing website parsing is the fallback.
 
 The finder atomically checkpoints each issued website batch before visiting pages, then replaces it with the collected results before submitting them to the Desk. It recovers that checkpoint before requesting more websites. Failed or incomplete acknowledgements retain the unconfirmed results and return a failure status; completed results leave an explicit empty checkpoint. This also protects legacy IDs that the Desk marks as claimed when issuing them.

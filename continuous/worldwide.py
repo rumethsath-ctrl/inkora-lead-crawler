@@ -109,6 +109,48 @@ def checkpoint(state, path):
     temporary.replace(path)
 
 
+def coverage_key(source_name, area):
+    """A non-contact key for an attempted geographical source page."""
+    country = str(getattr(area, "country", "")).upper()
+    city = str(getattr(area, "city", "")).strip() or "(unknown)"
+    if not re.fullmatch(r"[A-Z]{2}", country):
+        raise ValueError("Coverage area is missing a valid country")
+    return f"{source_name}:{country}:{city[:80]}"
+
+
+def record_coverage(state, source_name, area, status, rows=0, saved=None):
+    """Persist bounded coverage evidence without storing lead or contact data.
+
+    A later retry replaces the outcome for the same source/city, while retaining
+    its attempt count. This makes geographic progress observable without
+    implying that a city (or country) is exhaustively covered.
+    """
+    if status not in {"saved", "empty", "retry"} or type(rows) is not int or rows < 0:
+        raise ValueError("Invalid coverage event")
+    if saved is not None and (type(saved) is not int or not 0 <= saved <= rows):
+        raise ValueError("Invalid coverage save count")
+    key = coverage_key(source_name, area)
+    country = str(getattr(area, "country", "")).upper()
+    city = str(getattr(area, "city", "")).strip() or "(unknown)"
+    coverage = state.setdefault("coverage", {})
+    prior = coverage.get(key, {})
+    attempts = prior.get("attempts", 0)
+    coverage[key] = {
+        "source": source_name, "country": country, "city": city,
+        "status": status, "rows": rows, "saved": saved,
+        "attempts": attempts + 1, "checked_at": int(time.time()),
+    }
+
+
+def coverage_summary(state, source_name):
+    entries = [entry for entry in state.get("coverage", {}).values()
+               if isinstance(entry, dict) and entry.get("source") == source_name]
+    countries = {entry.get("country") for entry in entries if isinstance(entry.get("country"), str)}
+    status = {name: sum(entry.get("status") == name for entry in entries)
+              for name in ("saved", "empty", "retry")}
+    return {"areas": len(entries), "countries": len(countries), **status}
+
+
 def retained_food_listing(source, row):
     """Only the explicitly supported official register may omit its website."""
     identifier = row.get("source_record_id")
@@ -299,6 +341,8 @@ def places(state, source, runs, deliver, persist, key="places", label="Overture"
             seed = json.dumps((source.queue_id, idx, position))
             rows, after, _ = source.fetch(seed)
             counts = deliver(source_name, rows)
+            record_coverage(state, source_name, area, "saved" if counts.get("saved", 0) else "empty",
+                            len(rows), counts.get("saved"))
             next_page = json.loads(after) if after else None
             if next_page and next_page[1] == idx:
                 world["positions"][str(idx)] = next_page[2]
@@ -312,6 +356,7 @@ def places(state, source, runs, deliver, persist, key="places", label="Overture"
         except Exception as error:
             print(f"{label} {area.country}: {error_tag(error)}; region remains queued", flush=True)
             retry[str(idx)] = time.time() + 600
+            record_coverage(state, source_name, area, "retry")
         if len(done) == len(source.areas):
             world["due"] = time.time() + 7 * 86400
         persist(state)
@@ -458,6 +503,9 @@ def main():
                               source_name=RESTAURANT_SOURCE))
         print(f"Restaurant totals: received={restaurant_totals['received']} "
               f"{delivery_summary(restaurant_totals)}", flush=True)
+        coverage = coverage_summary(state, RESTAURANT_SOURCE)
+        print(f"Restaurant coverage: areas={coverage['areas']} countries={coverage['countries']} "
+              f"saved={coverage['saved']} empty={coverage['empty']} retry={coverage['retry']}", flush=True)
     if args.commercial_areas:
         commercial = commercial_source(state, args.shard, args.shards)
         print(f"Commercial queue: {len(commercial.areas)} seeded areas across "

@@ -20,8 +20,8 @@ from overture_source import (COMMERCIAL_CATEGORIES, Area, OverturePlacesSource, 
                              normalize, region_files)
 from world_regions import _overlaps
 from worldwide import (COMMERCIAL_SOURCE, RESTAURANT_SOURCE, RETAINED_FOOD_SOURCE, areas, commercial_source,
-                       main, places, publish, registry_pages, research_areas, restaurant_source, retained_food_listing,
-                       sharded_source, verify_saved)
+                       coverage_summary, main, places, publish, record_coverage, registry_pages, research_areas,
+                       restaurant_source, retained_food_listing, sharded_source, verify_saved)
 
 
 class WorldwideTests(unittest.TestCase):
@@ -227,6 +227,20 @@ class WorldwideTests(unittest.TestCase):
         self.assertEqual(state["restaurant_places"]["positions"], {"0": "next-page"})
         self.assertEqual({key: state[key] for key in previous}, previous)
         deliver.assert_called_once_with(RESTAURANT_SOURCE, rows)
+
+    def test_coverage_records_outcome_and_retries_without_lead_data(self):
+        state = {}
+        area = SimpleNamespace(country="GB", city="Leeds")
+        with patch("worldwide.time.time", return_value=100):
+            record_coverage(state, RESTAURANT_SOURCE, area, "retry")
+        with patch("worldwide.time.time", return_value=200):
+            record_coverage(state, RESTAURANT_SOURCE, area, "saved", rows=3, saved=2)
+        entry = state["coverage"][f"{RESTAURANT_SOURCE}:GB:Leeds"]
+        self.assertEqual(entry, {"source": RESTAURANT_SOURCE, "country": "GB", "city": "Leeds",
+                                 "status": "saved", "rows": 3, "saved": 2,
+                                 "attempts": 2, "checked_at": 200})
+        self.assertEqual(coverage_summary(state, RESTAURANT_SOURCE),
+                         {"areas": 1, "countries": 1, "saved": 1, "empty": 0, "retry": 0})
 
     def test_restaurant_totals_count_acknowledged_inserts_and_updates_separately(self):
         acknowledgments = [
